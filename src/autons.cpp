@@ -157,14 +157,14 @@ void Skills() {
   chassis.pid_turn_set(176_deg, 127);
   chassis.pid_wait();
 
-  dr4b_set(20);
+  dr4b_set(27);
   dr4b_wait(2, 800);
 
   chassis.pid_drive_set(17_in, 127);
   chassis.pid_wait();
 
-  dr4b_set(15);
-  dr4b_wait(2, 700);
+  dr4b_set(12);
+  dr4b_wait(2, 900);
 
   chassis.pid_drive_set(-15_in, 127);
   chassis.pid_wait();
@@ -172,17 +172,24 @@ void Skills() {
   dr4b_set(0);
   dr4b_wait(2, 800);
 
-  chassis.pid_turn_set(43.5_deg, 127);
+  chassis.pid_turn_set(42.5_deg, 127);
   chassis.pid_wait();
 
-  chassis.pid_drive_set(18_in, 80);
+  chassis.pid_drive_set(20.5_in, 80);
   chassis.pid_wait();
 
   Claw.set(false);
 
-  // ---- Planned (not yet converted) ----
-  // chassis.pid_turn_set(-45, 127);
-  // (scoring code, drive forward 2 inches)
+  // chassis.pid_turn_set(-165, 127);
+  // chassis.pid_wait();
+
+  // dr4b_set(20);
+  // dr4b_wait(2,800);
+
+  // chassis.pid_drive_set(5,127);
+  // chassis.pid_wait();
+
+  // Claw.set(true);
   // chassis.pid_drive_set(-2, 127);
   // chassis.pid_turn_set(-82, 127);
   // chassis.pid_drive_set(21, 127);
