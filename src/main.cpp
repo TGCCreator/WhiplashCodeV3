@@ -8,7 +8,6 @@
 // Globals
 // ===========================================================================
 
-// ---- Chassis & odom --------------------------------------------------------
 ez::Drive chassis(
     {-10, -11},  // Left
     {9, 12},     // Right
@@ -69,9 +68,6 @@ pros::Task* dr4bTask = nullptr;
 pros::Task* ezScreenTask = nullptr;
 }  // namespace
 
-// ===========================================================================
-// dr4b helpers (declared in subsystems.hpp so autons.cpp can use them)
-// ===========================================================================
 
 // Piecewise-linear kG lookup
 double dr4b_kg(double pos) {
@@ -86,10 +82,7 @@ double dr4b_kg(double pos) {
   return KG_VALUES[KG_N - 1];
 }
 
-// Rotation sensor reports centidegrees -> convert to degrees.
-// A failed read returns PROS_ERR (~2.1 billion); the PID would treat that as a gigantic
-// error and run the lift at full speed. So bad readings are rejected and the last good
-// one is returned instead.
+// Rotation sensor error reperations
 double dr4b_pos() {
   int32_t raw = dr4bRotation.get_position();
   if (raw == PROS_ERR || std::abs(raw) > SENSOR_MAX_CENTIDEG) {
@@ -114,6 +107,7 @@ void dr4b_set(double target) {
   dr4bPIDEnabled = true;
 }
 
+
 // Turn the PID off (optionally driving the motor directly) without racing the PID task
 static void dr4b_pid_off_and_move(int speed) {
   std::lock_guard<pros::Mutex> lock(dr4bMutex);
@@ -121,11 +115,13 @@ static void dr4b_pid_off_and_move(int speed) {
   dr4b.move(speed);
 }
 
+
 static void dr4b_pid_off_and_brake() {
   std::lock_guard<pros::Mutex> lock(dr4bMutex);
   dr4bPIDEnabled = false;
   dr4b.brake();
 }
+
 
 // Block until the lift is within `tolerance` degrees of target, or the timeout hits
 void dr4b_wait(double tolerance, int timeout_ms) {
@@ -135,6 +131,7 @@ void dr4b_wait(double tolerance, int timeout_ms) {
     waited += ez::util::DELAY_TIME;
   }
 }
+
 
 // One PID iteration. Caller must hold dr4bMutex.
 static void dr4b_run_pid() {
@@ -162,6 +159,7 @@ static void dr4b_run_pid() {
   dr4b.move(-out);  // negative = up on this robot
 }
 
+
 // Background task: runs the PID whenever it is enabled
 void dr4bPIDTask() {
   while (true) {
@@ -173,6 +171,7 @@ void dr4bPIDTask() {
   }
 }
 
+
 // Index of the stage closest to `pos`
 static int dr4b_nearest_stage(double pos) {
   int best = 0;
@@ -182,9 +181,6 @@ static int dr4b_nearest_stage(double pos) {
   return best;
 }
 
-// ===========================================================================
-// Brain screen / odom debug
-// ===========================================================================
 
 // Simplifies printing tracker values to the brain screen
 void screen_print_tracker(ez::tracking_wheel *tracker, std::string name, int line) {
@@ -195,6 +191,7 @@ void screen_print_tracker(ez::tracking_wheel *tracker, std::string name, int lin
   }
   ez::screen_print(tracker_value + tracker_width, line);
 }
+
 
 void ez_screen_task() {
   while (true) {
@@ -220,9 +217,6 @@ void ez_screen_task() {
   }
 }
 
-// ===========================================================================
-// Competition lifecycle
-// ===========================================================================
 
 void initialize() {
   ez::ez_template_print();
@@ -283,9 +277,6 @@ void autonomous() {
   ez::as::auton_selector.selected_auton_call();
 }
 
-// ===========================================================================
-// opcontrol helpers
-// ===========================================================================
 
 // Off-field only: X+A runs the selected auton, and the PID tuner iterates
 void ez_template_extras() {
@@ -400,9 +391,6 @@ static void print_lift_debug(int& counter) {
   master.print(0, 0, "p%.1f t%.1f %s    ", dr4b_pos(), dr4bPID.target_get(), dr4bSensorOK ? "" : "ERR");
 }
 
-// ===========================================================================
-// opcontrol
-// ===========================================================================
 
 void opcontrol() {
   int printCounter = 0;
