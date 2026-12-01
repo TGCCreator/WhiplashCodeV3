@@ -181,11 +181,11 @@ void Skills() {
   Claw.set(false);
   pros::delay(600);
 
-  chassis.pid_turn_set(-155, 127);
+  chassis.pid_turn_set(155, 127);
   chassis.pid_wait();
 
-  dr4b_set(20);
-  dr4b_wait(2,1000);
+  dr4b_set(27);
+  dr4b_wait(2,800);
 
   // chassis.pid_drive_set(3,127);
   // chassis.pid_wait();
