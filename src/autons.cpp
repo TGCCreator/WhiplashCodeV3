@@ -139,7 +139,7 @@ void Skills() {
   chassis.pid_turn_set(88_deg, 127);
   chassis.pid_wait();
 
-  chassis.pid_drive_set(9.5_in, 127);
+  chassis.pid_drive_set(10_in, 127);
   chassis.pid_wait();
 
   Claw.set(true);
@@ -163,7 +163,7 @@ void Skills() {
   chassis.pid_drive_set(17_in, 127);
   chassis.pid_wait();
 
-  dr4b_set(12);
+  dr4b_set(10);
   dr4b_wait(2, 900);
 
   chassis.pid_drive_set(-15_in, 127);
@@ -175,17 +175,21 @@ void Skills() {
   chassis.pid_turn_set(42.5_deg, 127);
   chassis.pid_wait();
 
-  chassis.pid_drive_set(20.5_in, 80);
+  chassis.pid_drive_set(20_in, 80);
   chassis.pid_wait();
 
   Claw.set(false);
   pros::delay(600);
 
-  chassis.pid_turn_set(155, 127);
+  dr4b_set(20);
+  dr4b_wait(2,800);
+
+  chassis.pid_turn_set(150, 127);
   chassis.pid_wait();
 
-  dr4b_set(27);
-  dr4b_wait(2,800);
+  Claw.set(true);
+  pros::delay(600);
+  
 
   // chassis.pid_drive_set(3,127);
   // chassis.pid_wait();
