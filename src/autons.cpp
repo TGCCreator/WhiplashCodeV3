@@ -172,10 +172,10 @@ void Skills() {
   dr4b_set(0);
   dr4b_wait(2, 800);
 
-  chassis.pid_turn_set(42.5_deg, 127);
+  chassis.pid_turn_set(41.5_deg, 127);
   chassis.pid_wait();
 
-  chassis.pid_drive_set(20_in, 80);
+  chassis.pid_drive_set(20_in, 60);
   chassis.pid_wait();
 
   Claw.set(false);
@@ -184,7 +184,7 @@ void Skills() {
   dr4b_set(20);
   dr4b_wait(2,800);
 
-  chassis.pid_turn_set(150, 127);
+  chassis.pid_turn_set(149, 127);
   chassis.pid_wait();
 
   Claw.set(true);
