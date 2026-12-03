@@ -162,7 +162,10 @@ void Skills() {
   dr4b_set(0);
   dr4b_wait(2, 800);
 
-  chassis.pid_turn_set(41.5_deg, 127);
+  ClawRotation.move_absolute(670,127);
+  pros::delay(600);
+
+  chassis.pid_turn_set(40.5_deg, 127);
   chassis.pid_wait();
 
   chassis.pid_drive_set(20_in, 60);
@@ -171,18 +174,18 @@ void Skills() {
   Claw.set(false);
   pros::delay(600);
 
-  dr4b_set(20);
+  dr4b_set(24);
   dr4b_wait(2,800);
 
-  chassis.pid_turn_set(149, 127);
+  ClawRotation.move_absolute(740,127);
+  pros::delay(600);
+
+  chassis.pid_turn_set(147, 127);
   chassis.pid_wait();
 
   Claw.set(true);
   pros::delay(600);
   
-
-  // chassis.pid_drive_set(3,127);
-  // chassis.pid_wait();
 
   // Claw.set(true);
   // chassis.pid_drive_set(-2, 127);
@@ -202,12 +205,30 @@ void Skills() {
   // (scoring code)
 }
 
-// ---------------------------------------------------------------------------
-// CAIMAN alpha test
-// ---------------------------------------------------------------------------
-// Assumed intent: after starting at (24, 24), if the robot is still within `radius`
-// of its start point at the 8th tick, drive to (10, 10) facing 90 degrees.
+
 void CAIMANAlphaTest() {
+  const double start_x = 24.0, start_y = 24.0;
+  const double radius = 6.0;  // inches
+
+  chassis.odom_xyt_set(24_in, 24_in, 0_deg);
+
+  for (int tick = 1; tick <= 10; tick++) {
+    pros::delay(900);
+
+    // Re-check position every tick (the old version checked once, before the loop)
+    double dx = chassis.odom_x_get() - start_x;
+    double dy = chassis.odom_y_get() - start_y;
+    bool closeEnough = sqrt(dx * dx + dy * dy) <= radius;  // compare distance to radius, not radius squared
+
+    if (tick == 8 && closeEnough) {
+      chassis.pid_odom_set({{10_in, 10_in, 90_deg}, fwd, DRIVE_SPEED});
+      chassis.pid_wait();
+    }
+  }
+}
+
+
+void CAIMANBetaTest() {
   const double start_x = 24.0, start_y = 24.0;
   const double radius = 6.0;  // inches
 
