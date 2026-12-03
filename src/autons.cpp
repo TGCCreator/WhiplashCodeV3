@@ -43,12 +43,7 @@ void default_constants() {
 
   chassis.pid_angle_behavior_set(ez::shortest);  // Default turning behavior: shortest path
 
-  // Motor brake modes (dr4b and ClawRotation) are set in initialize() in main.cpp
 }
-
-// ===========================================================================
-// Odom tuning helper
-// ===========================================================================
 
 // Spins the robot and measures each tracker's distance to center.
 void measure_offsets() {
@@ -105,9 +100,7 @@ void measure_offsets() {
   if (chassis.odom_tracker_front != nullptr) chassis.odom_tracker_front->distance_to_center_set(f_offset);
 }
 
-// ===========================================================================
-// Autons (empty stubs: fill in, then add to the selector in initialize())
-// ===========================================================================
+
 void LeftSideStrip() {}
 void LeftSideWithoutStrip() {}
 void RightSideStrip() {}
@@ -123,10 +116,7 @@ void PIDTest() {
 // ---------------------------------------------------------------------------
 // Skills
 // ---------------------------------------------------------------------------
-// Drive and turn timing now uses pid_wait() instead of fixed delays, so it no longer
-// depends on battery voltage or field friction. Delays remain only where something
-// physical needs time (the claw closing). The lift uses dr4b_set()/dr4b_wait() so it
-// shares one position source (the rotation sensor) with the lift PID task.
+
 void Skills() {
   ClawRotation.tare_position();
   dr4b_set(0);  // make sure the lift PID is holding the bottom
