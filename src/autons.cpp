@@ -232,10 +232,9 @@ void CAIMANAlphaTest() {
   for (int tick = 1; tick <= 10; tick++) {
     pros::delay(900);
 
-    // Re-check position every tick (the old version checked once, before the loop)
     double dx = chassis.odom_x_get() - start_x;
     double dy = chassis.odom_y_get() - start_y;
-    bool closeEnough = sqrt(dx * dx + dy * dy) <= radius;  // compare distance to radius, not radius squared
+    bool closeEnough = sqrt(dx * dx + dy * dy) <= radius;  
 
     if (tick == 8 && closeEnough) {
       chassis.pid_odom_set({{10_in, 10_in, 90_deg}, fwd, DRIVE_SPEED});
@@ -254,10 +253,9 @@ void CAIMANBetaTest() {
   for (int tick = 1; tick <= 10; tick++) {
     pros::delay(900);
 
-    // Re-check position every tick (the old version checked once, before the loop)
     double dx = chassis.odom_x_get() - start_x;
     double dy = chassis.odom_y_get() - start_y;
-    bool closeEnough = sqrt(dx * dx + dy * dy) <= radius;  // compare distance to radius, not radius squared
+    bool closeEnough = sqrt(dx * dx + dy * dy) <= radius; 
 
     if (tick == 8 && closeEnough) {
       chassis.pid_odom_set({{10_in, 10_in, 90_deg}, fwd, DRIVE_SPEED});

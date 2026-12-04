@@ -3,26 +3,12 @@
 #include "EZ-Template/api.hpp"
 #include "api.h"
 
-// ---------------------------------------------------------------------------
-// Chassis (defined in main.cpp)
-// ---------------------------------------------------------------------------
 extern ez::Drive chassis;
 
-// ---------------------------------------------------------------------------
-// Claw
-// ---------------------------------------------------------------------------
 inline pros::Motor ClawRotation(21);
 inline ez::Piston Claw('A');
 
-// ---------------------------------------------------------------------------
-// dr4b lift
-// ---------------------------------------------------------------------------
-// Sanity checks on the robot:
-//  - Hold L1 (up): the "p" value on the controller must INCREASE. If it decreases,
-//    reverse the sensor with dr4bRotation(-5).
-//  - Both motors must raise the lift in the same direction. If one fights the other,
-//    flip the sign of that port.
-inline pros::MotorGroup dr4b({-1, 13});
+inline pros::MotorGroup dr4b({-1, 16});
 inline pros::Rotation dr4bRotation(5);
 
 

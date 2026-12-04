@@ -40,7 +40,7 @@ constexpr double BOTTOM_TARGET_MAX = 2;       // target at/below this counts as 
 constexpr double BOTTOM_POS_MAX = 4;          // and position at/below this counts as parked
 constexpr double SENSOR_MAX_CENTIDEG = 100000;  // 1000 deg, far past the lift's range
 
-constexpr double CLAW_ROTATION_PRESET = 650;  // UP button target
+constexpr double CLAW_ROTATION_PRESET = 630;  // UP button target
 
 
 }
@@ -260,6 +260,16 @@ static void Liftcode() {
   if (dr4bManualHeld) {
     dr4bManualHeld = false;
     dr4b_pid_off_and_brake();
+  }
+
+  if (master.get_digital(DIGITAL_LEFT)) {
+    dr4b_set(0);
+    dr4b_wait(2,600);
+  }
+
+  if (master.get_digital(DIGITAL_RIGHT)) {
+    dr4b_set(27);
+    dr4b_wait(2,600);
   }
 
 }
