@@ -179,7 +179,7 @@ void initialize() {
   default_constants();
 
   // ---- dr4b + claw setup ----
-  dr4b.set_brake_mode(MOTOR_BRAKE_HOLD);
+  dr4b.set_brake_mode_all(MOTOR_BRAKE_HOLD);
   ClawRotation.set_brake_mode(MOTOR_BRAKE_HOLD);
 
   dr4bRotation.reset_position();
@@ -260,16 +260,6 @@ static void Liftcode() {
   if (dr4bManualHeld) {
     dr4bManualHeld = false;
     dr4b_pid_off_and_brake();
-  }
-
-  if (master.get_digital(DIGITAL_LEFT)) {
-    dr4b_set(0);
-    dr4b_wait(2,600);
-  }
-
-  if (master.get_digital(DIGITAL_RIGHT)) {
-    dr4b_set(27);
-    dr4b_wait(2,600);
   }
 
 }
