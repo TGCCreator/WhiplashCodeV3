@@ -262,6 +262,16 @@ static void Liftcode() {
     dr4b_pid_off_and_brake();
   }
 
+  if (master.get_digital(DIGITAL_LEFT)) {
+    dr4b_set(0);
+    dr4b_wait(2,600);
+  }
+
+  if (master.get_digital(DIGITAL_RIGHT)) {
+    dr4b_set(27);
+    dr4b_wait(2,600);
+  }
+
 }
 
 // Y toggles the claw; R1/R2 rotate it; UP jumps to the preset

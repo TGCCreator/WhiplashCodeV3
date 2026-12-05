@@ -113,19 +113,14 @@ void PIDTest() {
   chassis.pid_wait();
 }
 
-// ---------------------------------------------------------------------------
-// Skills
-// ---------------------------------------------------------------------------
-
 void Skills() {
   ClawRotation.tare_position();
-  dr4b_set(0);  // make sure the lift PID is holding the bottom
+  dr4b_set(0);  
 
-  // Drive to the first goal
   chassis.pid_drive_set(16_in, 127);
   chassis.pid_wait();
 
-  ClawRotation.move_absolute(740, 127);  // non-blocking: rotates while we turn
+  ClawRotation.move_absolute(740, 127);  
   chassis.pid_turn_set(88_deg, 127);
   chassis.pid_wait();
 
@@ -133,13 +128,7 @@ void Skills() {
   chassis.pid_wait();
 
   Claw.set(true);
-  pros::delay(600);  // let the claw close
-
-  // Small turn wiggle to seat the goal (kept from the original; remove if unneeded)
-  for (double angle : {86.0, 88.0, 90.0, 88.0}) {
-    chassis.pid_turn_set(angle, 127);
-    chassis.pid_wait();
-  }
+  pros::delay(600);
 
   chassis.pid_drive_set(-10_in, 127);
   chassis.pid_wait();
@@ -150,19 +139,19 @@ void Skills() {
   dr4b_set(27);
   dr4b_wait(2, 800);
 
-  chassis.pid_drive_set(17_in, 127);
+  chassis.pid_drive_set(13_in, 127);
   chassis.pid_wait();
 
-  dr4b_set(10);
+  dr4b_set(12);
   dr4b_wait(2, 900);
 
   chassis.pid_drive_set(-15_in, 127);
   chassis.pid_wait();
 
-  dr4b_set(0);
-  dr4b_wait(2, 800);
+  dr4b_set(-4);
+  dr4b_wait(1, 1000);
 
-  ClawRotation.move_absolute(670,127);
+  ClawRotation.move_absolute(650,127);
   pros::delay(600);
 
   chassis.pid_turn_set(40.5_deg, 127);
@@ -190,8 +179,8 @@ void Skills() {
   chassis.pid_turn_set(80,127);
   chassis.pid_wait();
 
-  ClawRotation.move_absolute(670,127);
-  dr4b_set(0);
+  ClawRotation.move_absolute(650,127);
+  dr4b_set(-4);
   dr4b_wait(2,800);
 
   chassis.pid_drive_set(15, 127);
@@ -200,7 +189,7 @@ void Skills() {
   Claw.set(true);
   pros::delay(600);
 
-  chassis.pid_turn_set(130, 127);
+  chassis.pid_turn_set(135, 127);
   chassis.pid_wait();
 
   chassis.pid_drive_set(11, 60);
@@ -209,10 +198,10 @@ void Skills() {
   Claw.set(false);
   pros::delay(600);
 
-  dr4b_set(35);
+  dr4b_set(40);
   dr4b_wait(2,1100);
 
-  chassis.pid_turn_set(-110,127);
+  chassis.pid_turn_set(-95,127);
   chassis.pid_wait();
 
   chassis.pid_drive_set(4,127);
