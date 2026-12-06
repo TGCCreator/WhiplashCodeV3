@@ -41,6 +41,7 @@ constexpr double BOTTOM_POS_MAX = 4;          // and position at/below this coun
 constexpr double SENSOR_MAX_CENTIDEG = 100000;  // 1000 deg, far past the lift's range
 
 constexpr double CLAW_ROTATION_PRESET = 630;  // UP button target
+constexpr double dr4bMaxHeight = 65;
 
 
 }
@@ -59,12 +60,14 @@ double dr4b_pos() {
 
 // Set a new lift target (degrees) and turn the PID on
 void dr4b_set(double target) {
+  target = std::clamp(target, 0.0, dr4bMaxHeight);
+
   if (!dr4bPIDEnabled) {
-    // PID was off: flush stale error/integral by running one zero-error compute
     double p = dr4b_pos();
     dr4bPID.target_set(p);
-    dr4bPID.compute(p);  // result is thrown away
+    dr4bPID.compute(p);
   }
+
   dr4bPID.target_set(target);
   dr4bPIDEnabled = true;
 }
@@ -251,8 +254,22 @@ static void handle_lift_rezero() {
 
 static void Liftcode() {
 
-  if (master.get_digital(DIGITAL_L1) || master.get_digital(DIGITAL_L2)) {
-    dr4b_pid_off_and_move(master.get_digital(DIGITAL_L1) ? -127 : 127);
+  if (master.get_digital(DIGITAL_R1) || master.get_digital(DIGITAL_R2)) {
+    double pos = dr4b_pos();
+
+    int speed = master.get_digital(DIGITAL_L1) ? -127 : 127;
+
+    // Prevent upward movement above maximum
+    if (pos >= dr4bMaxHeight && speed < 0) {
+        speed = 0;
+    }
+
+    // Prevent downward movement below zero
+    if (pos <= 0 && speed > 0) {
+        speed = 0;
+    }
+
+    dr4b_pid_off_and_move(speed);
     dr4bManualHeld = true;
     return;
   }
@@ -272,6 +289,11 @@ static void Liftcode() {
     dr4b_wait(2,600);
   }
 
+  if (master.get_digital(DIGITAL_LEFT) && master.get_digital_new_press(DIGITAL_B)) {
+    dr4b.tare_position();
+    master.rumble(".");
+  }
+
 }
 
 // Y toggles the claw; R1/R2 rotate it; UP jumps to the preset
@@ -280,16 +302,21 @@ static void Clawcode() {
 
   // Read once so a press made while R1/R2 is held isn't missed
   bool upPressed = master.get_digital_new_press(DIGITAL_UP);
+  bool ClawTare = master.get_digital_new_press(DIGITAL_B) && master.get_digital_new_press(DIGITAL_DOWN);
 
-  if (master.get_digital(DIGITAL_R1)) {
+  if (master.get_digital(DIGITAL_L1)) {
     ClawRotation.move(127);
     clawManualHeld = true;
-  } else if (master.get_digital(DIGITAL_R2)) {
+  } else if (master.get_digital(DIGITAL_L2)) {
     ClawRotation.move(-127);
     clawManualHeld = true;
   } else if (upPressed) {
     ClawRotation.move_absolute(CLAW_ROTATION_PRESET, 127);
     clawManualHeld = false;
+  } else if (ClawTare) {
+    ClawRotation.tare_position();
+    master.rumble("..");
+    ClawTare = false;
   } else if (clawManualHeld) {
     // Stop only right when R1/R2 is released, so move_absolute isn't cancelled
     ClawRotation.move(0);
