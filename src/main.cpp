@@ -259,13 +259,7 @@ static void Liftcode() {
 
     int speed = master.get_digital(DIGITAL_L1) ? -127 : 127;
 
-    // Prevent upward movement above maximum
     if (pos >= dr4bMaxHeight && speed < 0) {
-        speed = 0;
-    }
-
-    // Prevent downward movement below zero
-    if (pos <= 0 && speed > 0) {
         speed = 0;
     }
 
