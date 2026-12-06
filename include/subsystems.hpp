@@ -8,7 +8,7 @@ extern ez::Drive chassis;
 inline pros::Motor ClawRotation(21);
 inline ez::Piston Claw('A');
 
-inline pros::MotorGroup dr4b({-1, 16});
+inline pros::MotorGroup dr4b({-1, 17});
 inline pros::Rotation dr4bRotation(5);
 
 

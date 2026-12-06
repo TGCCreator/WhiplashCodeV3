@@ -105,7 +105,7 @@ void LeftSideStrip() {
   ClawRotation.tare_position();
   dr4b_set(0);  
 
-  chassis.pid_drive_set(16_in, 127);
+  chassis.pid_drive_set(17_in, 127);
   chassis.pid_wait();
 
   ClawRotation.move_absolute(740, 127);  
@@ -127,7 +127,7 @@ void LeftSideStrip() {
   dr4b_set(27);
   dr4b_wait(2, 800);
 
-  chassis.pid_drive_set(13_in, 127);
+  chassis.pid_drive_set(17_in, 127);
   chassis.pid_wait();
 
   dr4b_set(15);
@@ -142,7 +142,7 @@ void LeftSideStrip() {
   ClawRotation.move_absolute(670,127);
   pros::delay(600);
 
-  chassis.pid_turn_set(-40.5_deg, 127);
+  chassis.pid_turn_set(-40_deg, 127);
   chassis.pid_wait();
 
   chassis.pid_drive_set(18.5_in, 70);
@@ -203,7 +203,7 @@ void LeftSideWithoutStrip() {
   ClawRotation.tare_position();
   dr4b_set(0);  
 
-  chassis.pid_drive_set(16_in, 127);
+  chassis.pid_drive_set(17_in, 127);
   chassis.pid_wait();
 
   ClawRotation.move_absolute(740, 127);  
@@ -222,10 +222,10 @@ void LeftSideWithoutStrip() {
   chassis.pid_turn_set(-176_deg, 127);
   chassis.pid_wait();
 
-  dr4b_set(27);
+  dr4b_set(30);
   dr4b_wait(2, 800);
 
-  chassis.pid_drive_set(13_in, 127);
+  chassis.pid_drive_set(20_in, 127);
   chassis.pid_wait();
 
   dr4b_set(15);
@@ -337,7 +337,7 @@ void RightSideWithoutStrip() {
   ClawRotation.tare_position();
   dr4b_set(0);  
 
-  chassis.pid_drive_set(16_in, 127);
+  chassis.pid_drive_set(17_in, 127);
   chassis.pid_wait();
 
   ClawRotation.move_absolute(740, 127);  
@@ -356,10 +356,10 @@ void RightSideWithoutStrip() {
   chassis.pid_turn_set(176_deg, 127);
   chassis.pid_wait();
 
-  dr4b_set(27);
+  dr4b_set(30);
   dr4b_wait(2, 800);
 
-  chassis.pid_drive_set(13_in, 127);
+  chassis.pid_drive_set(20_in, 127);
   chassis.pid_wait();
 
   dr4b_set(15);
@@ -368,6 +368,7 @@ void RightSideWithoutStrip() {
   chassis.pid_drive_set(-15_in, 127);
   chassis.pid_wait();
 }
+
 void AWPAuton() {}
 void TeammateAWP() {}
 
@@ -399,7 +400,7 @@ void Skills() {
   chassis.pid_turn_set(176_deg, 127);
   chassis.pid_wait();
 
-  dr4b_set(27);
+  dr4b_set(35);
   dr4b_wait(2, 800);
 
   chassis.pid_drive_set(13_in, 127);
@@ -417,7 +418,7 @@ void Skills() {
   ClawRotation.move_absolute(670,127);
   pros::delay(600);
 
-  chassis.pid_turn_set(40.5_deg, 127);
+  chassis.pid_turn_set(42.5_deg, 127);
   chassis.pid_wait();
 
   chassis.pid_drive_set(18.5_in, 70);
@@ -452,10 +453,10 @@ void Skills() {
   Claw.set(true);
   pros::delay(600);
 
-  chassis.pid_turn_set(134, 127);
+  chassis.pid_turn_set(135, 127);
   chassis.pid_wait();
 
-  chassis.pid_drive_set(9.5, 60);
+  chassis.pid_drive_set(10.5, 60);
   chassis.pid_wait();
 
   Claw.set(false);
@@ -464,7 +465,7 @@ void Skills() {
   dr4b_set(45);
   dr4b_wait(2,1100);
 
-  chassis.pid_turn_set(-113,127);
+  chassis.pid_turn_set(-109,127);
   chassis.pid_wait();
 
   chassis.pid_drive_set(2,127);
@@ -484,7 +485,7 @@ void Skills() {
   chassis.pid_turn_set(-30,127);
   chassis.pid_wait();
 
-  chassis.pid_drive_set(21,127);
+  chassis.pid_drive_set(25,127);
   chassis.pid_wait();
 
 

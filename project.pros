@@ -1,7 +1,7 @@
 {
   "py/object": "pros.conductor.project.Project",
   "py/state": {
-    "project_name": "Skills",
+    "project_name": "Not Strip Right",
     "target": "v5",
     "templates": {
       "EZ-Template": {
@@ -424,9 +424,9 @@
       }
     },
     "upload_options": {
-      "description": "Autonomous Skills Route",
+      "description": "Autonomous",
       "icon": "X",
-      "slot": 1,
+      "slot": 3,
       "after": "none"
     },
     "use_early_access": false

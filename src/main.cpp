@@ -195,8 +195,8 @@ void initialize() {
       //{"LeftStrip", LeftSideStrip},
       //{"LeftNoStrip", LeftSideWithoutStrip},
       //{"RightStrip", RightSideStrip},
-      //{"RightNoStrip", RightSideWithoutStrip},
-      {"Skills", Skills},
+      {"RightNoStrip", RightSideWithoutStrip},
+      //{"Skills", Skills},
       //{"SoloAWP", SoloAWP},
       //{"AWP Teammate", TeammateAWP},
       //{"PIDTest", PIDTest},
@@ -254,16 +254,8 @@ static void handle_lift_rezero() {
 
 static void Liftcode() {
 
-  if (master.get_digital(DIGITAL_R1) || master.get_digital(DIGITAL_R2)) {
-    double pos = dr4b_pos();
-
-    int speed = master.get_digital(DIGITAL_L1) ? -127 : 127;
-
-    if (pos >= dr4bMaxHeight && speed < 0) {
-        speed = 0;
-    }
-
-    dr4b_pid_off_and_move(speed);
+  if (master.get_digital(DIGITAL_L1) || master.get_digital(DIGITAL_L2)) {
+    dr4b_pid_off_and_move(master.get_digital(DIGITAL_L1) ? -127 : 127);
     dr4bManualHeld = true;
     return;
   }
@@ -283,7 +275,7 @@ static void Liftcode() {
     dr4b_wait(2,600);
   }
 
-  if (master.get_digital(DIGITAL_LEFT) && master.get_digital_new_press(DIGITAL_B)) {
+  if (master.get_digital(DIGITAL_LEFT) && master.get_digital(DIGITAL_B)) {
     dr4b.tare_position();
     master.rumble(".");
   }
@@ -296,12 +288,12 @@ static void Clawcode() {
 
   // Read once so a press made while R1/R2 is held isn't missed
   bool upPressed = master.get_digital_new_press(DIGITAL_UP);
-  bool ClawTare = master.get_digital_new_press(DIGITAL_B) && master.get_digital_new_press(DIGITAL_DOWN);
+  bool ClawTare = master.get_digital(DIGITAL_B) && master.get_digital(DIGITAL_DOWN);
 
-  if (master.get_digital(DIGITAL_L1)) {
+  if (master.get_digital(DIGITAL_R1)) {
     ClawRotation.move(127);
     clawManualHeld = true;
-  } else if (master.get_digital(DIGITAL_L2)) {
+  } else if (master.get_digital(DIGITAL_R2)) {
     ClawRotation.move(-127);
     clawManualHeld = true;
   } else if (upPressed) {
