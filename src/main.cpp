@@ -301,10 +301,9 @@ static void Clawcode() {
     clawManualHeld = false;
   } else if (ClawTare) {
     ClawRotation.tare_position();
-    master.rumble("..");
+    master.rumble("-");
     ClawTare = false;
   } else if (clawManualHeld) {
-    // Stop only right when R1/R2 is released, so move_absolute isn't cancelled
     ClawRotation.move(0);
     clawManualHeld = false;
   }
