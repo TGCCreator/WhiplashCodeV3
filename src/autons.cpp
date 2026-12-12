@@ -533,3 +533,22 @@ void CAIMANBetaTest() {
 }
 
 
+void CAIMANBetaMatches() {
+  bool boundarytrigger = false;
+  const double linesum = 60.0;
+  const double marginval = 12.0;
+  const double stopsum = linesum - std::sqrt(2.0) * marginval;
+
+  chassis.odom_xyt_set(0_in, 0_in, 0_deg);
+
+  chassis.pid_odom_set(24, 24, 180);
+
+  double currentx = chassis.odom_x_get();
+  double currenty = chassis.odom_y_get();
+
+  if (boundarytrigger || currentx + currenty >= stopsum) {
+    chassis.pid_drive_set(0,127);
+  }
+
+
+}
