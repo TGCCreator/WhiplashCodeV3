@@ -3,19 +3,19 @@
 //  PROS 4 (LVGL 8) + EZ-Template 3.x
 //
 //  Pages: AUTON | DIAGNOSTICS | SENSORS | PID / ODOM | POSITION
-//  Everything you need to edit is in the two marked sections below:
-//    1) USER CONFIG   - ports, names, thresholds
-//    2) DATA SOURCES  - the only place that touches EZ-Template
+//  The screen reads devices and tuning from the robot's existing configuration.
 // =============================================================================
 #include "brainscreen.hpp"
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstdio>
 #include <string>
 
-#include "main.h"  // pulls in PROS, LVGL, EZ-Template and your `chassis`
+#include "liblvgl/lvgl.h"
+#include "main.h"  
 
 namespace brain_ui {
 namespace {
@@ -34,42 +34,36 @@ constexpr float TEMP_HOT_C  = 55.0f;
 constexpr float BAT_WARN_PCT = 40.0f;
 constexpr float BAT_CRIT_PCT = 20.0f;
 
-// Motors from your main.cpp / subsystems.hpp. Port sign is ignored.
+constexpr int MAX_MOTORS = 12;
 struct MotorCfg { const char* name; int port; };
-const MotorCfg MOTORS[] = {
-    {"LEFT 20", 20}, {"LEFT 15", 15}, {"LEFT 16", 16},
-    {"RIGHT 14", 14}, {"RIGHT 12", 12}, {"RIGHT 18", 18},
-    {"4BAR 1", 1}, {"4BAR 10", 10},
-    {"CLAW ROT 9", 9},
-};
+MotorCfg motors[MAX_MOTORS];
+int motor_count = 0;
 
-// Rotation sensors (your tracking wheels). Max 4.
-struct RotCfg { const char* name; int port; };
-const RotCfg ROTATIONS[] = {
-    {"VERTICAL", 17},
-    {"HORIZONTAL", 9},
-};
-
-// Static PID values for the two odom controllers (mirror default_constants() in autons.cpp).
-// Update these by hand if you retune: pid_odom_angular_constants_set / pid_odom_boomerang_constants_set.
-struct Kpid { float kp, ki, kd; };
-constexpr Kpid ODOM_ANGULAR_PID = {0.1f, 0.0f, 0.0f};
-constexpr Kpid BOOMERANG_PID    = {1.0f, 0.0f, 32.5f};
-
-// Static odometry constants (mirror default_constants() in autons.cpp). Max 4 rows.
-// The tracker offsets are read live from the chassis, so they are not listed here.
-struct InfoRow { const char* label; const char* value; };
-const InfoRow ODOM_INFO[] = {
-    {"LOOKAHEAD", "7 in"},
-    {"BOOM DIST", "16 in"},
-    {"DLEAD",     "0.625"},
-    {"TURN BIAS", "0.9"},
-};
+const char* const rotation_names[] = {"VERTICAL", "HORIZONTAL"};
+constexpr int N_ROT = sizeof(rotation_names) / sizeof(rotation_names[0]);
 
 // =============================================================================
 //  2) DATA SOURCES  (EZ-Template calls live ONLY here)
 // =============================================================================
+std::atomic<int> selected_auton{0};
+
 int auton_count() { return static_cast<int>(ez::as::auton_selector.Autons.size()); }
+
+bool auton_locked() {
+  return pros::competition::is_connected() && !pros::competition::is_disabled();
+}
+
+void add_motor(const char* name, int port) {
+  if (motor_count < MAX_MOTORS) motors[motor_count++] = {name, std::abs(port)};
+}
+
+void read_motor_config() {
+  motor_count = 0;
+  for (const auto& motor : chassis.left_motors) add_motor("LEFT", motor.get_port());
+  for (const auto& motor : chassis.right_motors) add_motor("RIGHT", motor.get_port());
+  for (const auto port : dr4b.get_port_all()) add_motor("4BAR", port);
+  add_motor("CLAW ROT", ClawRotation.get_port());
+}
 
 std::string first_line(const std::string& s) {
   size_t n = s.find('\n');
@@ -84,29 +78,20 @@ std::string auton_desc(int i) {
   size_t q = n.find_first_not_of('\n', p);
   return q == std::string::npos ? "" : first_line(n.substr(q));
 }
-int  auton_selected() { return ez::as::auton_selector.auton_page_current; }
-// Sets EZ's own selection index, so ez::as::auton_selector.call_selected_auton()
-// in autonomous() runs the routine shown on screen.
-void auton_select(int i) { ez::as::auton_selector.auton_page_current = i; }
-
-struct Pose { float x, y, theta; };
-Pose  get_pose() { return {(float)chassis.odom_x_get(), (float)chassis.odom_y_get(), (float)chassis.odom_theta_get()}; }
-float get_imu()  { return (float)chassis.drive_imu_get(); }
+void auton_select(int index) {
+  selected_auton.store(index);
+  ez::as::auton_selector.auton_page_current = index;
+  ez::as::auto_sd_update();
+}
 
 constexpr int PID_ROWS = 6;
-struct PidRow { const char* name; float kp, ki, kd, si; };
-void get_pid_rows(PidRow out[PID_ROWS]) {
-  auto d  = chassis.pid_drive_constants_get();
-  auto h  = chassis.pid_heading_constants_get();
-  auto t  = chassis.pid_turn_constants_get();
-  auto s  = chassis.pid_swing_constants_get();
-  out[0] = {"DRIVE",     (float)d.kp,  (float)d.ki,  (float)d.kd,  (float)d.start_i};
-  out[1] = {"HEADING",   (float)h.kp,  (float)h.ki,  (float)h.kd,  (float)h.start_i};
-  out[2] = {"TURN",      (float)t.kp,  (float)t.ki,  (float)t.kd,  (float)t.start_i};
-  out[3] = {"SWING",     (float)s.kp,  (float)s.ki,  (float)s.kd,  (float)s.start_i};
-  // No getters exist for these two in your EZ version, so they come from the config above.
-  out[4] = {"ODOM ANG",  ODOM_ANGULAR_PID.kp, ODOM_ANGULAR_PID.ki, ODOM_ANGULAR_PID.kd, 0.0f};
-  out[5] = {"BOOMERANG", BOOMERANG_PID.kp,    BOOMERANG_PID.ki,    BOOMERANG_PID.kd,    0.0f};
+void get_pid_rows(ez::PID::Constants (&out)[PID_ROWS]) {
+  out[0] = chassis.fwd_rev_drivePID.constants_get();
+  out[1] = chassis.headingPID.constants_get();
+  out[2] = chassis.turnPID.constants_get();
+  out[3] = chassis.fwd_rev_swingPID.constants_get();
+  out[4] = chassis.odom_angularPID.constants_get();
+  out[5] = chassis.boomerangPID.constants_get();
 }
 
 // Live tracking-wheel offsets (distance to center), as set in main.cpp.
@@ -168,15 +153,10 @@ constexpr int CONTENT_H = 158;
 constexpr int NAV_Y     = 198;
 constexpr int PAGE_COUNT = 5;
 constexpr float PI_F = 3.14159265f;
-constexpr int MAX_MOTORS = 12;
-constexpr int MAX_ROT    = 4;
 
 enum Page { PAGE_AUTON, PAGE_DIAG, PAGE_SENSORS, PAGE_PID, PAGE_POS };
 const char* PAGE_TITLES[PAGE_COUNT] = {"AUTON", "DIAGNOSTICS", "SENSORS", "PID / ODOM", "POSITION"};
 
-constexpr int N_MOTORS = (int)(sizeof(MOTORS) / sizeof(MOTORS[0])) > MAX_MOTORS ? MAX_MOTORS : (int)(sizeof(MOTORS) / sizeof(MOTORS[0]));
-constexpr int N_ROT    = (int)(sizeof(ROTATIONS) / sizeof(ROTATIONS[0])) > MAX_ROT ? MAX_ROT : (int)(sizeof(ROTATIONS) / sizeof(ROTATIONS[0]));
-constexpr int N_INFO   = (int)(sizeof(ODOM_INFO) / sizeof(ODOM_INFO[0])) > 4 ? 4 : (int)(sizeof(ODOM_INFO) / sizeof(ODOM_INFO[0]));
 
 lv_obj_t* pages[PAGE_COUNT];
 lv_obj_t* dots[PAGE_COUNT];
@@ -281,9 +261,9 @@ void on_page_btn(lv_event_t* e) {
 
 void on_auton_btn(lv_event_t* e) {
   int dir = (int)(intptr_t)lv_event_get_user_data(e);
-  int n = auton_count();
-  if (n <= 0) return;
-  auton_select((auton_selected() + dir + n) % n);
+  const int count = auton_count();
+  if (count < 2 || auton_locked()) return;
+  auton_select((selected_auton.load() + dir + count) % count);
 }
 
 // =============================================================================
@@ -292,6 +272,7 @@ void on_auton_btn(lv_event_t* e) {
 struct {
   lv_obj_t *prev, *tag, *name, *desc, *next;
   int last_idx = -2, last_n = -2;
+  bool last_locked = false;
 } aui;
 
 void build_auton(lv_obj_t* p) {
@@ -307,10 +288,12 @@ void build_auton(lv_obj_t* p) {
 }
 
 void update_auton() {
-  int n = auton_count(), idx = auton_selected();
-  if (n == aui.last_n && idx == aui.last_idx) return;
+  const int n = auton_count(), idx = selected_auton.load();
+  const bool locked = auton_locked();
+  if (n == aui.last_n && idx == aui.last_idx && locked == aui.last_locked) return;
   aui.last_n = n;
   aui.last_idx = idx;
+  aui.last_locked = locked;
   if (n <= 0 || idx < 0 || idx >= n) {
     lv_label_set_text(aui.tag, "SELECTED");
     lv_label_set_text(aui.name, "NO AUTONS");
@@ -319,7 +302,7 @@ void update_auton() {
     lv_label_set_text(aui.next, "");
     return;
   }
-  lv_label_set_text_fmt(aui.tag, "SELECTED   %d / %d", idx + 1, n);
+  lv_label_set_text_fmt(aui.tag, "%s   %d / %d", locked ? "LOCKED" : "SELECTED", idx + 1, n);
   lv_label_set_text(aui.name, auton_name(idx).c_str());
   lv_label_set_text(aui.desc, auton_desc(idx).c_str());
   if (n > 1) {
@@ -346,17 +329,18 @@ void build_diag(lv_obj_t* p) {
   snprintf(buf, sizeof(buf), "LIMIT %dC", (int)TEMP_HOT_C);
   label(p, buf, 392, 6, 80, F_SM, C_RED, LV_TEXT_ALIGN_RIGHT);
 
-  int rows = (N_MOTORS + 1) / 2;
+  int rows = (motor_count + 1) / 2;
   if (rows < 1) rows = 1;
   int rowH = 124 / rows;
   if (rowH > 28) rowH = 28;
   int off = (rowH - 14) / 2;
 
-  for (int i = 0; i < N_MOTORS; i++) {
+  for (int i = 0; i < motor_count; i++) {
     int colIdx = i / rows, r = i % rows;
     int x = 8 + colIdx * 236, y = 30 + r * rowH;
     box(p, x, y, 228, rowH - 3, C_PANEL, 4);
-    label(p, MOTORS[i].name, x + 6, y + off, 78, F_SM, C_WHITE);
+    snprintf(buf, sizeof(buf), "%s %d", motors[i].name, motors[i].port);
+    label(p, buf, x + 6, y + off, 82, F_SM, C_WHITE);
     mui[i].temp = label(p, "--", x + 84, y + off, 40, F_SM, C_WHITE, LV_TEXT_ALIGN_RIGHT);
     mui[i].bar  = bar(p, x + 130, y + (rowH - 3 - 8) / 2, 56, 8, C_GREEN);
     mui[i].stat = label(p, "--", x + 190, y + off, 36, F_SM, C_GRAY);
@@ -376,8 +360,8 @@ void update_diag() {
   snprintf(v, sizeof(v), "%.1fV", mv / 1000.0);
   lv_label_set_text(bui.volt, v);
 
-  for (int i = 0; i < N_MOTORS; i++) {
-    double t = pros::c::motor_get_temperature(std::abs(MOTORS[i].port));
+  for (int i = 0; i < motor_count; i++) {
+    double t = pros::c::motor_get_temperature(motors[i].port);
     if (std::isinf(t) || std::isnan(t) || t > 200) {
       lv_label_set_text(mui[i].temp, "---");
       lv_label_set_text(mui[i].stat, "N/C");
@@ -396,7 +380,7 @@ void update_diag() {
 // =============================================================================
 //  PAGE 2 : SENSORS (rotation)
 // =============================================================================
-struct RotUI { lv_obj_t *arc, *ang, *pos, *vel; } rui[MAX_ROT];
+struct RotUI { lv_obj_t *arc, *ang, *pos, *vel; } rui[N_ROT];
 
 void build_sensors(lv_obj_t* p) {
   if (N_ROT == 0) {
@@ -410,7 +394,7 @@ void build_sensors(lv_obj_t* p) {
   for (int i = 0; i < N_ROT; i++) {
     int x = x0 + i * (cw + 8), cx = x + cw / 2;
     box(p, x, 4, cw, 150, C_PANEL);
-    label(p, ROTATIONS[i].name, x, 10, cw, F_SM, C_GRAY, LV_TEXT_ALIGN_CENTER);
+    label(p, rotation_names[i], x, 10, cw, F_SM, C_GRAY, LV_TEXT_ALIGN_CENTER);
     lv_obj_t* a = lv_arc_create(p);
     lv_obj_set_size(a, 80, 80);
     lv_obj_set_pos(a, cx - 40, 28);
@@ -432,9 +416,12 @@ void build_sensors(lv_obj_t* p) {
 
 void update_sensors() {
   for (int i = 0; i < N_ROT; i++) {
-    int port = std::abs(ROTATIONS[i].port);
-    int32_t a = pros::c::rotation_get_angle(port);
-    if (a == PROS_ERR || a == INT32_MAX) {
+    const auto* tracker = i == 0 ? chassis.odom_tracker_left : chassis.odom_tracker_back;
+    const auto* sensor = tracker ? &tracker->smart_encoder : nullptr;
+    const int32_t a = sensor ? sensor->get_angle() : PROS_ERR;
+    const int32_t position = sensor ? sensor->get_position() : PROS_ERR;
+    const int32_t velocity = sensor ? sensor->get_velocity() : PROS_ERR;
+    if (a == PROS_ERR || position == PROS_ERR || velocity == PROS_ERR) {
       lv_label_set_text(rui[i].ang, "N/C");
       set_color(rui[i].ang, C_RED);
       lv_label_set_text(rui[i].pos, "NO SIGNAL");
@@ -443,8 +430,8 @@ void update_sensors() {
       continue;
     }
     float deg = a / 100.0f;
-    float revs = pros::c::rotation_get_position(port) / 36000.0f;
-    float dps = pros::c::rotation_get_velocity(port) / 100.0f;
+    float revs = position / 36000.0f;
+    float dps = velocity / 100.0f;
     set_color(rui[i].ang, C_WHITE);
     lv_arc_set_value(rui[i].arc, (int)deg);
     char b[24];
@@ -461,11 +448,12 @@ void update_sensors() {
 //  PAGE 3 : PID / ODOM
 // =============================================================================
 struct PidUI { lv_obj_t *kp, *ki, *kd, *si; } pui[PID_ROWS];
-lv_obj_t* ov[6];  // odom value labels: [0]=L tracker offset, [1]=B tracker offset, [2..]=static
+const char* const odom_labels[] = {"L TRK OFF", "B TRK OFF", "LOOKAHEAD", "BOOM DIST", "DLEAD", "TURN BIAS"};
+lv_obj_t* ov[sizeof(odom_labels) / sizeof(odom_labels[0])];
 
 void build_pid(lv_obj_t* p) {
   box(p, 8, 4, 304, 152, C_PANEL);
-  label(p, "PID CONSTANTS", 14, 8, 120, F_SM, C_RED);
+  label(p, "PID GAINS", 14, 8, 74, F_SM, C_RED);
   const int cx[4] = {90, 142, 194, 246};
   const char* hdr[4] = {"kP", "kI", "kD", "I-START"};
   for (int c = 0; c < 4; c++) label(p, hdr[c], cx[c], 8, 56, F_SM, C_GRAY);
@@ -482,27 +470,34 @@ void build_pid(lv_obj_t* p) {
 
   box(p, 318, 4, 154, 152, C_PANEL);
   label(p, "ODOMETRY", 326, 8, 120, F_SM, C_RED);
-  const char* odom_labels[2] = {"L TRK OFF", "B TRK OFF"};
-  for (int i = 0; i < 2 + N_INFO; i++) {
-    int y = 26 + i * 21;
-    const char* lb = i < 2 ? odom_labels[i] : ODOM_INFO[i - 2].label;
-    const char* vl = i < 2 ? "--" : ODOM_INFO[i - 2].value;
-    label(p, lb, 326, y + 3, 70, F_SM, C_GRAY);
-    ov[i] = label(p, vl, 392, y, 74, F_MD, C_WHITE, LV_TEXT_ALIGN_RIGHT);
+  for (unsigned i = 0; i < sizeof(ov) / sizeof(ov[0]); ++i) {
+    const int y = 26 + i * 21;
+    label(p, odom_labels[i], 326, y + 3, 70, F_SM, C_GRAY);
+    ov[i] = label(p, "--", 398, y + 3, 68, F_SM, C_WHITE, LV_TEXT_ALIGN_RIGHT);
   }
 }
 
+void set_number(lv_obj_t* label, const char* format, double value) {
+  char text[24];
+  snprintf(text, sizeof(text), format, value);
+  lv_label_set_text(label, text);
+}
+
 void update_pid() {
-  PidRow rows[PID_ROWS];
+  ez::PID::Constants rows[PID_ROWS];
   get_pid_rows(rows);
   for (int r = 0; r < PID_ROWS; r++) {
-    lv_label_set_text_fmt(pui[r].kp, "%.4g", rows[r].kp);
-    lv_label_set_text_fmt(pui[r].ki, "%.4g", rows[r].ki);
-    lv_label_set_text_fmt(pui[r].kd, "%.4g", rows[r].kd);
-    lv_label_set_text_fmt(pui[r].si, "%.4g", rows[r].si);
+    set_number(pui[r].kp, "%.4g", rows[r].kp);
+    set_number(pui[r].ki, "%.4g", rows[r].ki);
+    set_number(pui[r].kd, "%.4g", rows[r].kd);
+    set_number(pui[r].si, "%.4g", rows[r].start_i);
   }
   lv_label_set_text(ov[0], odom_left_offset().c_str());
   lv_label_set_text(ov[1], odom_back_offset().c_str());
+  set_number(ov[2], "%.2g in", chassis.odom_look_ahead_get());
+  set_number(ov[3], "%.3g in", chassis.odom_boomerang_distance_get());
+  set_number(ov[4], "%.4g", chassis.odom_boomerang_dlead_get());
+  set_number(ov[5], "%.4g", chassis.odom_turn_bias_get());
 }
 
 // =============================================================================
@@ -547,17 +542,30 @@ float wrap360(float d) {
 }
 
 void update_pos() {
-  Pose po = get_pose();
-  float th = wrap360(po.theta);
-  char b[24];
-  snprintf(b, sizeof(b), "%.2f", po.x);
-  lv_label_set_text(posui.x, b);
-  snprintf(b, sizeof(b), "%.2f", po.y);
-  lv_label_set_text(posui.y, b);
-  snprintf(b, sizeof(b), "%.1f", th);
-  lv_label_set_text(posui.th, b);
-  snprintf(b, sizeof(b), "IMU %.1f", wrap360(get_imu()));
-  lv_label_set_text(posui.imu, b);
+  const auto pose = chassis.odom_pose_get();
+  const float imu = chassis.drive_imu_get();
+  const bool has_pose = chassis.odom_enabled() && std::isfinite(pose.x) &&
+                        std::isfinite(pose.y) && std::isfinite(pose.theta);
+  const bool has_imu = chassis.drive_imu_calibrated() && std::isfinite(imu);
+  if (has_pose) {
+    set_number(posui.x, "%.2f", pose.x);
+    set_number(posui.y, "%.2f", pose.y);
+  } else {
+    lv_label_set_text(posui.x, "--");
+    lv_label_set_text(posui.y, "--");
+  }
+  if (has_imu) set_number(posui.imu, "IMU %.1f", wrap360(imu));
+  else lv_label_set_text(posui.imu, "IMU --");
+
+  if (!has_pose && !has_imu) {
+    lv_label_set_text(posui.th, "--");
+    lv_obj_add_flag(posui.line, LV_OBJ_FLAG_HIDDEN);
+    return;
+  }
+
+  const float th = wrap360(has_pose ? pose.theta : imu);
+  set_number(posui.th, "%.1f", th);
+  lv_obj_clear_flag(posui.line, LV_OBJ_FLAG_HIDDEN);
 
   float r = th * PI_F / 180.0f;
   float s = sinf(r), c = cosf(r);
@@ -627,9 +635,22 @@ void set_page(int index) {
 void next_page() { set_page((current_page + 1) % PAGE_COUNT); }
 void prev_page() { set_page((current_page + PAGE_COUNT - 1) % PAGE_COUNT); }
 
+void run_selected_auton() {
+  const int index = selected_auton.load();
+  if (index < 0 || index >= auton_count()) return;
+  ez::as::auton_selector.Autons[index].auton_call();
+}
+
 void init() {
+  if (auton_count() > 0) {
+    // Restore the saved selection without starting the legacy LCD UI.
+    ez::as::auton_selector_initialize();
+    auto& index = ez::as::auton_selector.auton_page_current;
+    if (index < 0 || index >= auton_count()) index = 0;
+    selected_auton.store(index);
+  }
+  read_motor_config();
   lv_obj_t* scr = lv_scr_act();
-  lv_obj_clean(scr);  // removes anything LLEMU / the EZ selector drew
   lv_obj_set_style_bg_color(scr, col(C_BG), 0);
   lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
   lv_obj_clear_flag(scr, LV_OBJ_FLAG_SCROLLABLE);

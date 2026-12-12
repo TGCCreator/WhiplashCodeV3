@@ -1,4 +1,5 @@
 #include "main.h"
+#include "brainscreen.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -129,42 +130,6 @@ void dr4bPIDTask() {
 }
 
 
-// Simplifies printing tracker values to the brain screen
-void screen_print_tracker(ez::tracking_wheel *tracker, std::string name, int line) {
-  std::string tracker_value = "", tracker_width = "";
-  if (tracker != nullptr) {
-    tracker_value = name + " tracker: " + util::to_string_with_precision(tracker->get());
-    tracker_width = "  width: " + util::to_string_with_precision(tracker->distance_to_center_get());
-  }
-  ez::screen_print(tracker_value + tracker_width, line);
-}
-
-
-void ez_screen_task() {
-  while (true) {
-    if (!pros::competition::is_connected()) {
-      // Blank page for odom debugging
-      if (chassis.odom_enabled() && !chassis.pid_tuner_enabled() && ez::as::page_blank_is_on(0)) {
-        ez::screen_print("x: " + util::to_string_with_precision(chassis.odom_x_get()) +
-                             "\ny: " + util::to_string_with_precision(chassis.odom_y_get()) +
-                             "\na: " + util::to_string_with_precision(chassis.odom_theta_get()),
-                         1);  // Don't override the top Page line
-
-        screen_print_tracker(chassis.odom_tracker_left, "l", 4);
-        screen_print_tracker(chassis.odom_tracker_right, "r", 5);
-        screen_print_tracker(chassis.odom_tracker_back, "b", 6);
-        screen_print_tracker(chassis.odom_tracker_front, "f", 7);
-      }
-    } else if (ez::as::page_blank_amount() > 0) {
-      // Remove all blank pages when connected to a comp switch
-      ez::as::page_blank_remove_all();
-    }
-
-    pros::delay(ez::util::DELAY_TIME);
-  }
-}
-
-
 void initialize() {
   ez::ez_template_print();
   pros::delay(500);  // Let legacy ports configure
@@ -188,7 +153,6 @@ void initialize() {
   dr4bRotation.reset_position();
 
   pros::Task dr4bTask(dr4bPIDTask);
-  pros::Task ezScreenTask(ez_screen_task);
 
   // Autonomous selector
   ez::as::auton_selector.autons_add({
@@ -203,12 +167,11 @@ void initialize() {
   });
 
   chassis.initialize();
-  ez::as::initialize();
+  brain_ui::init();
   master.rumble(chassis.drive_imu_calibrated() ? "." : "---");
 
   // Start background tasks only after everything above exists
   dr4bTask = new pros::Task(dr4bPIDTask);
-  ezScreenTask = new pros::Task(ez_screen_task);
 }
 
 void disabled() {}
@@ -222,7 +185,7 @@ void autonomous() {
   chassis.odom_xyt_set(0_in, 0_in, 0_deg);
   chassis.drive_brake_set(MOTOR_BRAKE_HOLD);  // Helps autonomous consistency
 
-  ez::as::auton_selector.selected_auton_call();
+  brain_ui::run_selected_auton();
 }
 
 
