@@ -1,671 +1,527 @@
-// =============================================================================
-//  42747W WHIPLASH - V5 Brain UI
-//  PROS 4 (LVGL 8) + EZ-Template 3.x
-//
-//  Pages: AUTON | DIAGNOSTICS | SENSORS | PID / ODOM | POSITION
-//  The screen reads devices and tuning from the robot's existing configuration.
-// =============================================================================
+// 42747W Whiplash dashboard for the physical VEX V5 Brain.
 #include "brainscreen.hpp"
+#include "main.h"
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
-#include <cstdint>
-#include <cstdlib>
 #include <cstdio>
+#include <cstdint>
+#include <mutex>
+#include <optional>
 #include <string>
 
-#include "liblvgl/lvgl.h"
-#include "main.h"  
+// Use the native text calls from the same V5 SDK that backs pros::screen.
+// This avoids the temporary heap string in PROS 4.1.1's formatted screen print.
+extern "C" {
+void vexDisplaySmallStringAt(std::int32_t x, std::int32_t y, const char* format, ...);
+void vexDisplayStringAt(std::int32_t x, std::int32_t y, const char* format, ...);
+void vexDisplayBigStringAt(std::int32_t x, std::int32_t y, const char* format, ...);
+}
 
 namespace brain_ui {
 namespace {
 
-// =============================================================================
-//  1) USER CONFIG
-// =============================================================================
-constexpr const char* TEAM_NUMBER = "42747W";
-constexpr const char* TEAM_NAME   = "WHIPLASH";
-
-// Motor temperature thresholds (Celsius). V5 motors start cutting power ~55C.
-constexpr float TEMP_WARN_C = 45.0f;
-constexpr float TEMP_HOT_C  = 55.0f;
-
-// Battery thresholds (percent)
-constexpr float BAT_WARN_PCT = 40.0f;
-constexpr float BAT_CRIT_PCT = 20.0f;
-
-constexpr int MAX_MOTORS = 12;
-struct MotorCfg { const char* name; int port; };
-MotorCfg motors[MAX_MOTORS];
-int motor_count = 0;
-
-const char* const rotation_names[] = {"VERTICAL", "HORIZONTAL"};
-constexpr int N_ROT = sizeof(rotation_names) / sizeof(rotation_names[0]);
-
-// =============================================================================
-//  2) DATA SOURCES  (EZ-Template calls live ONLY here)
-// =============================================================================
+constexpr std::uint32_t bg = 0x0b0b0d, header = 0x131316, panel = 0x1b1b20, track = 0x29292f;
+constexpr std::uint32_t red = 0xe10600, white = 0xf2f2f5, gray = 0x9c9ca6;
+constexpr std::uint32_t green = 0x2ecc71, amber = 0xffb020;
+constexpr auto small = pros::E_TEXT_SMALL, medium = pros::E_TEXT_MEDIUM, large = pros::E_TEXT_LARGE;
+constexpr const char* titles[] = {"AUTON", "DIAGNOSTICS", "SENSORS", "PID / ODOM", "POSITION"};
+constexpr int page_count = sizeof(titles) / sizeof(titles[0]);
+enum Page { auton_page, diagnostics_page, sensors_page, tuning_page, position_page };
+std::atomic<int> page{0};
 std::atomic<int> selected_auton{0};
 
-int auton_count() { return static_cast<int>(ez::as::auton_selector.Autons.size()); }
+struct Rect {
+  int x, y, width, height;
+
+  bool contains(int px, int py) const {
+    return px >= x && px < x + width && py >= y && py < y + height;
+  }
+};
+
+constexpr Rect prev_nav{8, 201, 120, 37}, next_nav{352, 201, 120, 37};
+constexpr Rect prev_auton{6, 50, 60, 130}, next_auton{414, 50, 60, 130};
+
+constexpr int max_motors = 12;
+constexpr double motor_temp_limit = 55.0;
+constexpr auto telemetry_refresh_ms = 225u;
+constexpr double radians_per_degree = 0.017453292519943295;
+
+struct Motor { const char* name; int port; };
+Motor motors[max_motors];
+int motor_count = 0;
+
+struct MotorReading {
+  std::optional<double> temperature;
+  std::optional<int> rpm;
+  bool operator==(const MotorReading&) const = default;
+};
+struct TrackerReading {
+  double angle;
+  double inches;
+  std::optional<double> degrees_per_second;
+  bool operator==(const TrackerReading&) const = default;
+};
+struct Pose {
+  double x, y, heading;
+  bool operator==(const Pose&) const = default;
+};
+struct Telemetry {
+  int charge = -1;
+  int voltage_mv = -1;
+  std::array<MotorReading, max_motors> motors;
+  std::optional<TrackerReading> vertical, horizontal;
+  std::optional<Pose> pose;
+  std::optional<double> imu;
+};
+Telemetry latest, displayed;
+pros::Mutex telemetry_lock;
+std::uint32_t sampled_at = 0;
+
+void add_motor(const char* name, int port) {
+  if (motor_count < max_motors) motors[motor_count++] = {name, port};
+}
 
 bool auton_locked() {
   return pros::competition::is_connected() && !pros::competition::is_disabled();
 }
 
-void add_motor(const char* name, int port) {
-  if (motor_count < MAX_MOTORS) motors[motor_count++] = {name, std::abs(port)};
+int auton_count() { return static_cast<int>(ez::as::auton_selector.Autons.size()); }
+
+void fill(Rect r, std::uint32_t color) {
+  if (r.width <= 0 || r.height <= 0) return;
+  pros::screen::set_pen(color);
+  pros::screen::fill_rect(r.x, r.y, r.x + r.width - 1, r.y + r.height - 1);
 }
 
-void read_motor_config() {
-  motor_count = 0;
-  for (const auto& motor : chassis.left_motors) add_motor("LEFT", motor.get_port());
-  for (const auto& motor : chassis.right_motors) add_motor("RIGHT", motor.get_port());
-  for (const auto port : dr4b.get_port_all()) add_motor("4BAR", port);
-  add_motor("CLAW ROT", ClawRotation.get_port());
+void line(int x0, int y0, int x1, int y1, std::uint32_t color) {
+  pros::screen::set_pen(color);
+  pros::screen::draw_line(x0, y0, x1, y1);
 }
 
-std::string first_line(const std::string& s) {
-  size_t n = s.find('\n');
-  return n == std::string::npos ? s : s.substr(0, n);
+void dot(int x, int y, int radius, std::uint32_t color) {
+  pros::screen::set_pen(color);
+  pros::screen::fill_circle(x, y, radius);
 }
-std::string auton_name(int i) { return first_line(ez::as::auton_selector.Autons[i].Name); }
-std::string auton_desc(int i) {
-  // This EZ version has no .Description, so use any text after the first newline of the name.
-  const std::string& n = ez::as::auton_selector.Autons[i].Name;
-  size_t p = n.find('\n');
-  if (p == std::string::npos) return "";
-  size_t q = n.find_first_not_of('\n', p);
-  return q == std::string::npos ? "" : first_line(n.substr(q));
+
+void print(int x, int y, const char* text, std::uint32_t color = white,
+           pros::text_format_e_t font = small) {
+  pros::screen::set_pen(color);
+  switch (font) {
+    case small: vexDisplaySmallStringAt(x, y, "%s", text); break;
+    case medium: vexDisplayStringAt(x, y, "%s", text); break;
+    case large: vexDisplayBigStringAt(x, y, "%s", text); break;
+    default: break;
+  }
 }
-void auton_select(int index) {
-  selected_auton.store(index);
-  ez::as::auton_selector.auton_page_current = index;
+
+void bar(Rect rect, double fraction, std::uint32_t color) {
+  fill(rect, track);
+  rect.width = static_cast<int>(std::clamp(fraction, 0.0, 1.0) * rect.width);
+  fill(rect, color);
+}
+
+void button(Rect r, const char* label, int label_x) {
+  fill(r, red);
+  fill({r.x + 1, r.y + 1, r.width - 2, r.height - 2}, track);
+  print(label_x, r.y + (r.height - 16) / 2, label, white, medium);
+}
+
+void draw_chrome(int index) {
+  fill({0, 0, 480, 240}, bg);
+  fill({0, 0, 480, 31}, header);
+  fill({0, 0, 104, 31}, red);
+  fill({0, 31, 480, 2}, 0x6e0a06);
+  print(17, 6, "42747W", white, medium);
+  print(116, 6, "WHIPLASH", white, medium);
+
+  button(prev_nav, "< PREV", 31);
+  button(next_nav, "NEXT >", 379);
+  constexpr int title_x[] = {218, 191, 209, 196, 203};
+  print(title_x[index], 202, titles[index], white, medium);
+  for (int i = 0; i < page_count; ++i) dot(208 + 16 * i, 230, 3, i == index ? red : track);
+}
+
+void draw_charge(int battery) {
+  fill({355, 0, 125, 31}, header);
+  char charge[12] = "--%";
+  if (battery >= 0) std::snprintf(charge, sizeof(charge), "%d%%", battery);
+  print(365, 7, charge);
+  const auto color = battery < 20 ? red : battery < 40 ? amber : green;
+  bar({420, 10, 52, 10}, std::max(battery, 0) / 100.0, color);
+}
+
+void draw_auton() {
+  const int count = auton_count();
+  const int chosen = selected_auton.load();
+  button(prev_auton, "<", 31);
+  button(next_auton, ">", 439);
+  fill({74, 70, 332, 77}, panel);
+  fill({74, 70, 5, 77}, red);
+  if (count == 0) {
+    print(92, 93, "NO AUTONS", white, large);
+    return;
+  }
+
+  const std::string& entry = ez::as::auton_selector.Autons[chosen].Name;
+  const auto newline = entry.find('\n');
+  std::string name = entry.substr(0, newline);
+  const auto name_font = name.size() <= 18 ? large : medium;
+  if (name.size() > 32) name = name.substr(0, 29) + "...";
+  char status[30];
+  std::snprintf(status, sizeof(status), "%s  %d / %d", auton_locked() ? "LOCKED" : "SELECTED", chosen + 1, count);
+  print(92, 77, status, red);
+  print(92, 94, name.c_str(), white, name_font);
+  if (newline != std::string::npos) print(92, 128, entry.substr(newline + 1, 45).c_str(), gray);
+}
+
+void draw_diagnostics(int battery) {
+  print(8, 42, "BATTERY", gray);
+  const auto battery_color = battery < 20 ? red : battery < 40 ? amber : green;
+  bar({72, 44, 170, 10}, std::max(battery, 0) / 100.0, battery_color);
+  char value[32];
+  const int battery_mv = displayed.voltage_mv;
+  if (battery >= 0 && battery_mv >= 0 && battery_mv != PROS_ERR) {
+    std::snprintf(value, sizeof(value), "%d%%  %.1fV", battery, battery_mv / 1000.0);
+  } else {
+    std::snprintf(value, sizeof(value), "--%%  --V");
+  }
+  print(252, 42, value);
+  print(391, 42, "LIMIT 55C", red);
+
+  const int rows = std::max(1, (motor_count + 1) / 2);
+  const int height = std::min(28, 124 / rows);
+  for (int i = 0; i < motor_count; ++i) {
+    const int x = 8 + 236 * (i / rows), y = 66 + height * (i % rows);
+    fill({x, y, 228, height - 3}, panel);
+    const auto& reading = displayed.motors[i];
+    std::snprintf(value, sizeof(value), "%s %d", motors[i].name, std::abs(motors[i].port));
+    print(x + 6, y + 4, value);
+    const double temperature = reading.temperature.value_or(0);
+    const auto color = temperature >= motor_temp_limit ? red : temperature >= 45.0 ? amber : green;
+    if (reading.temperature) {
+      std::snprintf(value, sizeof(value), "%.1fC", temperature);
+      print(x + 101, y + 4, value, color);
+    } else {
+      print(x + 101, y + 4, "--", gray);
+    }
+    bar({x + 149, y + 8, 17, 7}, temperature / motor_temp_limit, color);
+    if (reading.rpm) {
+      std::snprintf(value, sizeof(value), "%drpm", *reading.rpm);
+      print(x + 169, y + 4, value);
+    } else {
+      print(x + 169, y + 4, "--", gray);
+    }
+  }
+}
+
+void draw_sensor(int x, const char* name, const std::optional<TrackerReading>& reading) {
+  fill({x, 40, 150, 150}, panel);
+  print(x + 32, 46, name, gray);
+  const int cx = x + 75, cy = 107;
+  dot(cx, cy, 39, track);
+  dot(cx, cy, 33, panel);
+  if (!reading) {
+    print(cx - 12, cy - 9, "--", gray);
+    print(x + 22, 153, "NO SENSOR DATA", gray);
+    return;
+  }
+
+  const auto bearing = reading->angle * radians_per_degree;
+  dot(cx + std::lround(std::sin(bearing) * 36),
+      cy - std::lround(std::cos(bearing) * 36), 3, red);
+  char value[24];
+  std::snprintf(value, sizeof(value), "%5.1f", reading->angle);
+  print(cx - 20, cy - 9, value);
+  std::snprintf(value, sizeof(value), "%+.1f in", reading->inches);
+  print(x + 19, 144, value);
+  if (reading->degrees_per_second) {
+    std::snprintf(value, sizeof(value), "%+.0f deg/s", *reading->degrees_per_second);
+    print(x + 19, 163, value, gray);
+  }
+}
+
+void print_number(int x, int y, const char* format, double value, pros::text_format_e_t font = small) {
+  char buffer[24];
+  std::snprintf(buffer, sizeof(buffer), format, value);
+  print(x, y, buffer, white, font);
+}
+
+void draw_tuning(bool force_redraw = true) {
+  const char* const names[] = {"DRIVE", "HEADING", "TURN", "SWING", "ODOM ANG", "BOOMERANG"};
+  const ez::PID::Constants gains[] = {
+    chassis.fwd_rev_drivePID.constants_get(), chassis.headingPID.constants_get(),
+    chassis.turnPID.constants_get(), chassis.fwd_rev_swingPID.constants_get(),
+    chassis.odom_angularPID.constants_get(), chassis.boomerangPID.constants_get()
+  };
+  const char* const odom[] = {"L TRK OFF", "B TRK OFF", "LOOKAHEAD", "BOOM DIST", "DLEAD", "TURN BIAS"};
+  const auto* left = chassis.odom_tracker_left;
+  const auto* back = chassis.odom_tracker_back;
+  const double values[] = {left ? chassis.odom_tracker_left->distance_to_center_get() : NAN,
+                           back ? chassis.odom_tracker_back->distance_to_center_get() : NAN,
+                           chassis.odom_look_ahead_get(), chassis.odom_boomerang_distance_get(),
+                           chassis.odom_boomerang_dlead_get(), chassis.odom_turn_bias_get()};
+  std::array<double, 30> tuning{};
+  auto output = tuning.begin();
+  for (const auto& row : gains) {
+    const double entries[] = {row.kp, row.ki, row.kd, row.start_i};
+    output = std::copy(std::begin(entries), std::end(entries), output);
+  }
+  std::copy(std::begin(values), std::end(values), output);
+  static std::array<double, 30> last{};
+  const auto unchanged = [](double a, double b) { return a == b || (std::isnan(a) && std::isnan(b)); };
+  if (!force_redraw && std::equal(tuning.begin(), tuning.end(), last.begin(), unchanged)) return;
+  last = tuning;
+
+  fill({8, 40, 304, 151}, panel);
+  fill({318, 40, 154, 151}, panel);
+  print(14, 44, "PID GAINS", red);
+  print(326, 44, "ODOMETRY", red);
+  constexpr int columns[] = {93, 143, 193, 242};
+  const char* const labels[] = {"kP", "kI", "kD", "I-START"};
+  for (int i = 0; i < 4; ++i) print(columns[i], 44, labels[i], gray);
+  for (int row = 0; row < 6; ++row) {
+    const int y = 64 + row * 21;
+    line(14, y - 3, 303, y - 3, track);
+    line(326, y - 3, 464, y - 3, track);
+    print(14, y, names[row]);
+    const double numbers[] = {gains[row].kp, gains[row].ki, gains[row].kd, gains[row].start_i};
+    for (int i = 0; i < 4; ++i) print_number(columns[i], y, "%.4g", numbers[i]);
+    print(326, y, odom[row], gray);
+    if (std::isfinite(values[row])) print_number(406, y, row < 2 ? "%.2f in" : row < 4 ? "%.3g in" : "%.4g", values[row]);
+    else print(406, y, "--", gray);
+  }
+}
+
+void draw_position() {
+  const char* const labels[] = {"X (IN)", "Y (IN)", "HEADING (DEG)"};
+  const auto& pose = displayed.pose;
+  const auto heading = pose ? std::optional<double>(pose->heading) : displayed.imu;
+  const double values[] = {pose ? pose->x : 0.0, pose ? pose->y : 0.0, heading.value_or(0.0)};
+  for (int row = 0; row < 3; ++row) {
+    const int y = 40 + row * 51;
+    fill({8, y, 214, 47}, panel);
+    fill({8, y, 5, 47}, red);
+    print(20, y + 3, labels[row], red);
+    if (row == 2 ? heading.has_value() : pose.has_value()) {
+      print_number(20, y + 16, "%.1f", values[row], large);
+    }
+    else print(20, y + 16, "--", white, large);
+  }
+  constexpr int cx = 350, cy = 115;
+  dot(cx, cy, 68, 0x6e0a06);
+  dot(cx, cy, 66, panel);
+  print(cx - 13, 58, "FWD", gray);
+  if (heading) {
+    const double bearing = *heading * radians_per_degree;
+    line(cx, cy, cx + std::lround(std::sin(bearing) * 41),
+         cy - std::lround(std::cos(bearing) * 41), red);
+  }
+  if (displayed.imu) {
+    char imu[20];
+    std::snprintf(imu, sizeof(imu), "IMU %.1f", *displayed.imu);
+    print(cx - 38, 172, imu, gray);
+  } else {
+    print(cx - 22, 172, "IMU --", gray);
+  }
+  dot(cx, cy, 5, white);
+}
+
+void draw_content(int current) {
+  const int battery = displayed.charge;
+  draw_charge(battery);
+  fill({0, 34, 480, 164}, bg);
+  switch (current) {
+    case auton_page: draw_auton(); break;
+    case diagnostics_page: draw_diagnostics(battery); break;
+    case sensors_page: draw_sensor(86, "VERTICAL", displayed.vertical);
+            draw_sensor(244, "HORIZONTAL", displayed.horizontal); break;
+    case tuning_page: draw_tuning(); break;
+    case position_page: draw_position(); break;
+  }
+}
+
+void on_touch(int x, int y) {
+  if (prev_nav.contains(x, y)) { prev_page(); return; }
+  if (next_nav.contains(x, y)) { next_page(); return; }
+  const int count = auton_count();
+  if (page.load() != 0 || count < 2 || auton_locked()) return;
+  const int direction = next_auton.contains(x, y) ? 1 : prev_auton.contains(x, y) ? -1 : 0;
+  if (direction == 0) return;
+  const int next = (selected_auton.load() + direction + count) % count;
+  selected_auton.store(next);
+  ez::as::auton_selector.auton_page_current = next;
   ez::as::auto_sd_update();
 }
 
-constexpr int PID_ROWS = 6;
-void get_pid_rows(ez::PID::Constants (&out)[PID_ROWS]) {
-  out[0] = chassis.fwd_rev_drivePID.constants_get();
-  out[1] = chassis.headingPID.constants_get();
-  out[2] = chassis.turnPID.constants_get();
-  out[3] = chassis.fwd_rev_swingPID.constants_get();
-  out[4] = chassis.odom_angularPID.constants_get();
-  out[5] = chassis.boomerangPID.constants_get();
+double round_tenth(double value) { return std::round(value * 10.0) / 10.0; }
+
+double wrap_heading(double degrees) {
+  const double angle = std::fmod(degrees, 360.0);
+  const double positive = angle < 0.0 ? angle + 360.0 : angle;
+  const double rounded = round_tenth(positive);
+  return rounded >= 360.0 ? 0.0 : rounded;
 }
 
-// Live tracking-wheel offsets (distance to center), as set in main.cpp.
-std::string tracker_offset(ez::tracking_wheel* t) {
-  if (t == nullptr) return "N/A";
-  char b[24];
-  snprintf(b, sizeof(b), "%.2f in", t->distance_to_center_get());
-  return b;
-}
-std::string odom_left_offset() { return tracker_offset(chassis.odom_tracker_left); }
-std::string odom_back_offset() { return tracker_offset(chassis.odom_tracker_back); }
-
-// =============================================================================
-//  Theme
-// =============================================================================
-constexpr uint32_t C_BG     = 0x0B0B0D;
-constexpr uint32_t C_HEADER = 0x131316;
-constexpr uint32_t C_PANEL  = 0x1B1B20;
-constexpr uint32_t C_PANEL2 = 0x26262C;
-constexpr uint32_t C_RED    = 0xE10600;
-constexpr uint32_t C_RED_DK = 0x6E0A06;
-constexpr uint32_t C_WHITE  = 0xF2F2F5;
-constexpr uint32_t C_GRAY   = 0x8A8A93;
-constexpr uint32_t C_GREEN  = 0x2ECC71;
-constexpr uint32_t C_AMBER  = 0xFFB020;
-
-// Fonts, with fallbacks if a size isn't enabled in your PROS lv_conf.
-#if LV_FONT_MONTSERRAT_12
-#define F_SM (&lv_font_montserrat_12)
-#else
-#define F_SM LV_FONT_DEFAULT
-#endif
-#if LV_FONT_MONTSERRAT_16
-#define F_MD (&lv_font_montserrat_16)
-#else
-#define F_MD LV_FONT_DEFAULT
-#endif
-#if LV_FONT_MONTSERRAT_20
-#define F_LG (&lv_font_montserrat_20)
-#else
-#define F_LG LV_FONT_DEFAULT
-#endif
-#if LV_FONT_MONTSERRAT_28
-#define F_XL (&lv_font_montserrat_28)
-#elif LV_FONT_MONTSERRAT_24
-#define F_XL (&lv_font_montserrat_24)
-#elif LV_FONT_MONTSERRAT_20
-#define F_XL (&lv_font_montserrat_20)
-#else
-#define F_XL LV_FONT_DEFAULT
-#endif
-
-// =============================================================================
-//  Layout
-// =============================================================================
-constexpr int HEADER_H  = 30;
-constexpr int CONTENT_Y = 36;
-constexpr int CONTENT_H = 158;
-constexpr int NAV_Y     = 198;
-constexpr int PAGE_COUNT = 5;
-constexpr float PI_F = 3.14159265f;
-
-enum Page { PAGE_AUTON, PAGE_DIAG, PAGE_SENSORS, PAGE_PID, PAGE_POS };
-const char* PAGE_TITLES[PAGE_COUNT] = {"AUTON", "DIAGNOSTICS", "SENSORS", "PID / ODOM", "POSITION"};
-
-
-lv_obj_t* pages[PAGE_COUNT];
-lv_obj_t* dots[PAGE_COUNT];
-lv_obj_t* nav_title;
-lv_obj_t* hdr_bat_lbl;
-lv_obj_t* hdr_bat_bar;
-int current_page = 0;
-
-// =============================================================================
-//  Widget helpers
-// =============================================================================
-lv_color_t col(uint32_t hex) { return lv_color_hex(hex); }
-
-lv_obj_t* box(lv_obj_t* parent, int x, int y, int w, int h, uint32_t color, int radius = 6) {
-  lv_obj_t* o = lv_obj_create(parent);
-  lv_obj_remove_style_all(o);
-  lv_obj_set_pos(o, x, y);
-  lv_obj_set_size(o, w, h);
-  lv_obj_set_style_bg_color(o, col(color), 0);
-  lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
-  lv_obj_set_style_radius(o, radius, 0);
-  lv_obj_clear_flag(o, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_clear_flag(o, LV_OBJ_FLAG_CLICKABLE);
-  return o;
-}
-
-lv_obj_t* label(lv_obj_t* parent, const char* txt, int x, int y, int w, const lv_font_t* font,
-                uint32_t color, lv_text_align_t align = LV_TEXT_ALIGN_LEFT) {
-  lv_obj_t* l = lv_label_create(parent);
-  lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
-  lv_label_set_text(l, txt);
-  lv_obj_set_width(l, w);
-  lv_obj_set_pos(l, x, y);
-  lv_obj_set_style_text_font(l, font, 0);
-  lv_obj_set_style_text_color(l, col(color), 0);
-  lv_obj_set_style_text_align(l, align, 0);
-  return l;
-}
-
-void set_color(lv_obj_t* l, uint32_t color) { lv_obj_set_style_text_color(l, col(color), 0); }
-
-lv_obj_t* button(lv_obj_t* parent, const char* txt, int x, int y, int w, int h, lv_event_cb_t cb,
-                 intptr_t user) {
-  lv_obj_t* b = lv_btn_create(parent);
-  lv_obj_remove_style_all(b);
-  lv_obj_set_pos(b, x, y);
-  lv_obj_set_size(b, w, h);
-  lv_obj_set_style_bg_color(b, col(C_PANEL2), 0);
-  lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
-  lv_obj_set_style_radius(b, 6, 0);
-  lv_obj_set_style_border_width(b, 2, 0);
-  lv_obj_set_style_border_color(b, col(C_RED), 0);
-  lv_obj_set_style_bg_color(b, col(C_RED), LV_STATE_PRESSED);
-  lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, (void*)user);
-  lv_obj_t* l = lv_label_create(b);
-  lv_label_set_text(l, txt);
-  lv_obj_set_style_text_font(l, F_MD, 0);
-  lv_obj_set_style_text_color(l, col(C_WHITE), 0);
-  lv_obj_center(l);
-  return b;
-}
-
-lv_obj_t* bar(lv_obj_t* parent, int x, int y, int w, int h, uint32_t fill) {
-  lv_obj_t* b = lv_bar_create(parent);
-  lv_obj_remove_style_all(b);
-  lv_obj_set_pos(b, x, y);
-  lv_obj_set_size(b, w, h);
-  lv_bar_set_range(b, 0, 100);
-  lv_obj_set_style_bg_color(b, col(C_PANEL2), LV_PART_MAIN);
-  lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_PART_MAIN);
-  lv_obj_set_style_radius(b, h / 2, LV_PART_MAIN);
-  lv_obj_set_style_bg_color(b, col(fill), LV_PART_INDICATOR);
-  lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_PART_INDICATOR);
-  lv_obj_set_style_radius(b, h / 2, LV_PART_INDICATOR);
-  return b;
-}
-
-void bar_set(lv_obj_t* b, int v, uint32_t color) {
-  if (v < 0) v = 0;
-  if (v > 100) v = 100;
-  lv_bar_set_value(b, v, LV_ANIM_OFF);
-  lv_obj_set_style_bg_color(b, col(color), LV_PART_INDICATOR);
-}
-
-lv_obj_t* make_page(lv_obj_t* parent) {
-  lv_obj_t* p = lv_obj_create(parent);
-  lv_obj_remove_style_all(p);
-  lv_obj_set_pos(p, 0, CONTENT_Y);
-  lv_obj_set_size(p, 480, CONTENT_H);
-  lv_obj_clear_flag(p, LV_OBJ_FLAG_SCROLLABLE);
-  lv_obj_add_flag(p, LV_OBJ_FLAG_HIDDEN);
-  return p;
-}
-
-// =============================================================================
-//  Callbacks
-// =============================================================================
-void on_page_btn(lv_event_t* e) {
-  int dir = (int)(intptr_t)lv_event_get_user_data(e);
-  set_page((current_page + dir + PAGE_COUNT) % PAGE_COUNT);
-}
-
-void on_auton_btn(lv_event_t* e) {
-  int dir = (int)(intptr_t)lv_event_get_user_data(e);
-  const int count = auton_count();
-  if (count < 2 || auton_locked()) return;
-  auton_select((selected_auton.load() + dir + count) % count);
-}
-
-// =============================================================================
-//  PAGE 0 : AUTON
-// =============================================================================
-struct {
-  lv_obj_t *prev, *tag, *name, *desc, *next;
-  int last_idx = -2, last_n = -2;
-  bool last_locked = false;
-} aui;
-
-void build_auton(lv_obj_t* p) {
-  button(p, LV_SYMBOL_LEFT, 6, 14, 60, 130, on_auton_btn, -1);
-  button(p, LV_SYMBOL_RIGHT, 414, 14, 60, 130, on_auton_btn, +1);
-  aui.prev = label(p, "", 74, 8, 332, F_MD, C_GRAY, LV_TEXT_ALIGN_CENTER);
-  box(p, 74, 34, 332, 76, C_PANEL);
-  box(p, 74, 34, 6, 76, C_RED, 2);
-  aui.tag  = label(p, "SELECTED", 92, 40, 300, F_SM, C_RED);
-  aui.name = label(p, "", 92, 56, 300, F_XL, C_WHITE);
-  aui.desc = label(p, "", 92, 90, 300, F_SM, C_GRAY);
-  aui.next = label(p, "", 74, 120, 332, F_MD, C_GRAY, LV_TEXT_ALIGN_CENTER);
-}
-
-void update_auton() {
-  const int n = auton_count(), idx = selected_auton.load();
-  const bool locked = auton_locked();
-  if (n == aui.last_n && idx == aui.last_idx && locked == aui.last_locked) return;
-  aui.last_n = n;
-  aui.last_idx = idx;
-  aui.last_locked = locked;
-  if (n <= 0 || idx < 0 || idx >= n) {
-    lv_label_set_text(aui.tag, "SELECTED");
-    lv_label_set_text(aui.name, "NO AUTONS");
-    lv_label_set_text(aui.desc, "");
-    lv_label_set_text(aui.prev, "");
-    lv_label_set_text(aui.next, "");
-    return;
+std::optional<TrackerReading> read_tracker(ez::tracking_wheel* wheel) {
+  if (!wheel) return std::nullopt;
+  const int angle = wheel->smart_encoder.get_angle();
+  const int position = wheel->smart_encoder.get_position();
+  const double ticks_per_inch = wheel->ticks_per_inch();
+  if (angle == PROS_ERR || position == PROS_ERR || !std::isfinite(ticks_per_inch) ||
+      ticks_per_inch == 0.0) {
+    return std::nullopt;
   }
-  lv_label_set_text_fmt(aui.tag, "%s   %d / %d", locked ? "LOCKED" : "SELECTED", idx + 1, n);
-  lv_label_set_text(aui.name, auton_name(idx).c_str());
-  lv_label_set_text(aui.desc, auton_desc(idx).c_str());
-  if (n > 1) {
-    lv_label_set_text(aui.prev, auton_name((idx - 1 + n) % n).c_str());
-    lv_label_set_text(aui.next, auton_name((idx + 1) % n).c_str());
-  } else {
-    lv_label_set_text(aui.prev, "");
-    lv_label_set_text(aui.next, "");
-  }
+
+  const int speed = wheel->smart_encoder.get_velocity();
+  const auto velocity = speed == PROS_ERR ? std::nullopt : std::optional<double>(std::round(speed / 100.0));
+  return TrackerReading{wrap_heading(angle / 100.0), round_tenth(position / ticks_per_inch), velocity};
 }
 
-// =============================================================================
-//  PAGE 1 : DIAGNOSTICS
-// =============================================================================
-struct { lv_obj_t *bar, *pct, *volt; } bui;
-struct MotorUI { lv_obj_t *temp, *bar, *stat; } mui[MAX_MOTORS];
-
-void build_diag(lv_obj_t* p) {
-  label(p, "BATTERY", 8, 6, 70, F_SM, C_GRAY);
-  bui.bar  = bar(p, 72, 8, 170, 12, C_GREEN);
-  bui.pct  = label(p, "--%", 252, 3, 60, F_MD, C_WHITE);
-  bui.volt = label(p, "--.-V", 312, 6, 60, F_SM, C_GRAY);
-  char buf[24];
-  snprintf(buf, sizeof(buf), "LIMIT %dC", (int)TEMP_HOT_C);
-  label(p, buf, 392, 6, 80, F_SM, C_RED, LV_TEXT_ALIGN_RIGHT);
-
-  int rows = (motor_count + 1) / 2;
-  if (rows < 1) rows = 1;
-  int rowH = 124 / rows;
-  if (rowH > 28) rowH = 28;
-  int off = (rowH - 14) / 2;
-
-  for (int i = 0; i < motor_count; i++) {
-    int colIdx = i / rows, r = i % rows;
-    int x = 8 + colIdx * 236, y = 30 + r * rowH;
-    box(p, x, y, 228, rowH - 3, C_PANEL, 4);
-    snprintf(buf, sizeof(buf), "%s %d", motors[i].name, motors[i].port);
-    label(p, buf, x + 6, y + off, 82, F_SM, C_WHITE);
-    mui[i].temp = label(p, "--", x + 84, y + off, 40, F_SM, C_WHITE, LV_TEXT_ALIGN_RIGHT);
-    mui[i].bar  = bar(p, x + 130, y + (rowH - 3 - 8) / 2, 56, 8, C_GREEN);
-    mui[i].stat = label(p, "--", x + 190, y + off, 36, F_SM, C_GRAY);
-  }
-}
-
-uint32_t temp_color(float t) { return t >= TEMP_HOT_C ? C_RED : (t >= TEMP_WARN_C ? C_AMBER : C_GREEN); }
-
-void update_diag() {
-  double cap = pros::battery::get_capacity();
-  double mv = pros::battery::get_voltage();
-  uint32_t bc = cap < BAT_CRIT_PCT ? C_RED : (cap < BAT_WARN_PCT ? C_AMBER : C_GREEN);
-  bar_set(bui.bar, (int)cap, bc);
-  lv_label_set_text_fmt(bui.pct, "%d%%", (int)cap);
-  set_color(bui.pct, bc);
-  char v[16];
-  snprintf(v, sizeof(v), "%.1fV", mv / 1000.0);
-  lv_label_set_text(bui.volt, v);
-
-  for (int i = 0; i < motor_count; i++) {
-    double t = pros::c::motor_get_temperature(motors[i].port);
-    if (std::isinf(t) || std::isnan(t) || t > 200) {
-      lv_label_set_text(mui[i].temp, "---");
-      lv_label_set_text(mui[i].stat, "N/C");
-      set_color(mui[i].stat, C_RED);
-      bar_set(mui[i].bar, 0, C_RED);
-      continue;
+void telemetry_task() {
+  while (true) {
+    Telemetry sample;
+    const double charge = pros::battery::get_capacity();
+    if (std::isfinite(charge) && charge >= 0.0 && charge <= 100.0) {
+      sample.charge = std::lround(charge);
     }
-    uint32_t c = temp_color((float)t);
-    lv_label_set_text_fmt(mui[i].temp, "%dC", (int)t);
-    lv_label_set_text(mui[i].stat, t >= TEMP_HOT_C ? "HOT" : (t >= TEMP_WARN_C ? "WARM" : "OK"));
-    set_color(mui[i].stat, c);
-    bar_set(mui[i].bar, (int)(t / TEMP_HOT_C * 100.0f), c);
-  }
-}
-
-// =============================================================================
-//  PAGE 2 : SENSORS (rotation)
-// =============================================================================
-struct RotUI { lv_obj_t *arc, *ang, *pos, *vel; } rui[N_ROT];
-
-void build_sensors(lv_obj_t* p) {
-  if (N_ROT == 0) {
-    label(p, "NO ROTATION SENSORS CONFIGURED", 0, 70, 480, F_MD, C_GRAY, LV_TEXT_ALIGN_CENTER);
-    return;
-  }
-  int cw = (464 - 8 * (N_ROT - 1)) / N_ROT;
-  if (cw > 150) cw = 150;
-  int total = N_ROT * cw + 8 * (N_ROT - 1);
-  int x0 = (480 - total) / 2;
-  for (int i = 0; i < N_ROT; i++) {
-    int x = x0 + i * (cw + 8), cx = x + cw / 2;
-    box(p, x, 4, cw, 150, C_PANEL);
-    label(p, rotation_names[i], x, 10, cw, F_SM, C_GRAY, LV_TEXT_ALIGN_CENTER);
-    lv_obj_t* a = lv_arc_create(p);
-    lv_obj_set_size(a, 80, 80);
-    lv_obj_set_pos(a, cx - 40, 28);
-    lv_arc_set_rotation(a, 270);
-    lv_arc_set_bg_angles(a, 0, 360);
-    lv_arc_set_range(a, 0, 360);
-    lv_obj_remove_style(a, nullptr, LV_PART_KNOB);
-    lv_obj_clear_flag(a, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_arc_width(a, 7, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(a, 7, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(a, col(C_PANEL2), LV_PART_MAIN);
-    lv_obj_set_style_arc_color(a, col(C_RED), LV_PART_INDICATOR);
-    rui[i].arc = a;
-    rui[i].ang = label(p, "--", cx - 35, 58, 70, F_MD, C_WHITE, LV_TEXT_ALIGN_CENTER);
-    rui[i].pos = label(p, "--", x, 116, cw, F_SM, C_WHITE, LV_TEXT_ALIGN_CENTER);
-    rui[i].vel = label(p, "--", x, 133, cw, F_SM, C_GRAY, LV_TEXT_ALIGN_CENTER);
-  }
-}
-
-void update_sensors() {
-  for (int i = 0; i < N_ROT; i++) {
-    const auto* tracker = i == 0 ? chassis.odom_tracker_left : chassis.odom_tracker_back;
-    const auto* sensor = tracker ? &tracker->smart_encoder : nullptr;
-    const int32_t a = sensor ? sensor->get_angle() : PROS_ERR;
-    const int32_t position = sensor ? sensor->get_position() : PROS_ERR;
-    const int32_t velocity = sensor ? sensor->get_velocity() : PROS_ERR;
-    if (a == PROS_ERR || position == PROS_ERR || velocity == PROS_ERR) {
-      lv_label_set_text(rui[i].ang, "N/C");
-      set_color(rui[i].ang, C_RED);
-      lv_label_set_text(rui[i].pos, "NO SIGNAL");
-      lv_label_set_text(rui[i].vel, "");
-      lv_arc_set_value(rui[i].arc, 0);
-      continue;
+    switch (page.load()) {
+      case diagnostics_page: {
+        const int voltage = pros::battery::get_voltage();
+        if (voltage >= 0 && voltage != PROS_ERR) sample.voltage_mv = ((voltage + 50) / 100) * 100;
+        for (int i = 0; i < motor_count; ++i) {
+          const auto port = motors[i].port;
+          const double temperature = pros::c::motor_get_temperature(port);
+          const double rpm = pros::c::motor_get_actual_velocity(port);
+          if (std::isfinite(temperature) && temperature >= 0.0 && temperature <= 200.0) {
+            sample.motors[i].temperature = round_tenth(temperature);
+          }
+          if (std::isfinite(rpm) && std::abs(rpm) <= 9999) sample.motors[i].rpm = std::lround(rpm);
+        }
+        break;
+      }
+      case sensors_page:
+        sample.vertical = read_tracker(chassis.odom_tracker_left);
+        sample.horizontal = read_tracker(chassis.odom_tracker_back);
+        break;
+      case position_page: {
+        if (chassis.drive_imu_calibrated()) {
+          const double imu = chassis.drive_imu_get();
+          if (std::isfinite(imu)) sample.imu = wrap_heading(imu);
+        }
+        if (chassis.odom_enabled()) {
+          const auto pose = chassis.odom_pose_get();
+          if (std::isfinite(pose.x) && std::isfinite(pose.y) && std::isfinite(pose.theta)) {
+            sample.pose = Pose{round_tenth(pose.x), round_tenth(pose.y), wrap_heading(pose.theta)};
+          }
+        }
+        break;
+      }
     }
-    float deg = a / 100.0f;
-    float revs = position / 36000.0f;
-    float dps = velocity / 100.0f;
-    set_color(rui[i].ang, C_WHITE);
-    lv_arc_set_value(rui[i].arc, (int)deg);
-    char b[24];
-    snprintf(b, sizeof(b), "%.1f", deg);
-    lv_label_set_text(rui[i].ang, b);
-    snprintf(b, sizeof(b), "POS %.2f rev", revs);
-    lv_label_set_text(rui[i].pos, b);
-    snprintf(b, sizeof(b), "%d dps", (int)dps);
-    lv_label_set_text(rui[i].vel, b);
+    {
+      // Do not hold the lock while reading smart ports or drawing the display.
+      std::lock_guard guard(telemetry_lock);
+      latest = sample;
+      sampled_at = pros::millis();
+    }
+    pros::delay(170);
   }
 }
 
-// =============================================================================
-//  PAGE 3 : PID / ODOM
-// =============================================================================
-struct PidUI { lv_obj_t *kp, *ki, *kd, *si; } pui[PID_ROWS];
-const char* const odom_labels[] = {"L TRK OFF", "B TRK OFF", "LOOKAHEAD", "BOOM DIST", "DLEAD", "TURN BIAS"};
-lv_obj_t* ov[sizeof(odom_labels) / sizeof(odom_labels[0])];
 
-void build_pid(lv_obj_t* p) {
-  box(p, 8, 4, 304, 152, C_PANEL);
-  label(p, "PID GAINS", 14, 8, 74, F_SM, C_RED);
-  const int cx[4] = {90, 142, 194, 246};
-  const char* hdr[4] = {"kP", "kI", "kD", "I-START"};
-  for (int c = 0; c < 4; c++) label(p, hdr[c], cx[c], 8, 56, F_SM, C_GRAY);
-  const char* names[PID_ROWS] = {"DRIVE", "HEADING", "TURN", "SWING", "ODOM ANG", "BOOMERANG"};
-  for (int r = 0; r < PID_ROWS; r++) {
-    int y = 26 + r * 21;
-    box(p, 12, y + 20, 296, 1, C_PANEL2, 0);
-    label(p, names[r], 14, y + 3, 74, F_SM, C_WHITE);
-    pui[r].kp = label(p, "-", cx[0], y, 52, F_MD, C_WHITE);
-    pui[r].ki = label(p, "-", cx[1], y, 52, F_MD, C_WHITE);
-    pui[r].kd = label(p, "-", cx[2], y, 52, F_MD, C_WHITE);
-    pui[r].si = label(p, "-", cx[3], y, 56, F_MD, C_WHITE);
+void refresh_telemetry(int current, bool redraw = true) {
+  Telemetry sample;
+  {
+    std::unique_lock guard(telemetry_lock, std::try_to_lock);
+    if (!guard.owns_lock()) return;
+    if (pros::millis() - sampled_at < 2000) sample = latest;
   }
-
-  box(p, 318, 4, 154, 152, C_PANEL);
-  label(p, "ODOMETRY", 326, 8, 120, F_SM, C_RED);
-  for (unsigned i = 0; i < sizeof(ov) / sizeof(ov[0]); ++i) {
-    const int y = 26 + i * 21;
-    label(p, odom_labels[i], 326, y + 3, 70, F_SM, C_GRAY);
-    ov[i] = label(p, "--", 398, y + 3, 68, F_SM, C_WHITE, LV_TEXT_ALIGN_RIGHT);
+  const bool charge_changed = sample.charge != displayed.charge;
+  const bool diagnostics_changed = charge_changed ||
+      sample.voltage_mv != displayed.voltage_mv || sample.motors != displayed.motors;
+  const bool sensors_changed = sample.vertical != displayed.vertical || sample.horizontal != displayed.horizontal;
+  const bool position_changed = sample.pose != displayed.pose || sample.imu != displayed.imu;
+  displayed = sample;
+  if (!redraw) return;
+  if (charge_changed) draw_charge(displayed.charge);
+  if (current == diagnostics_page && diagnostics_changed) draw_diagnostics(displayed.charge);
+  if (current == sensors_page && sensors_changed) {
+    draw_sensor(86, "VERTICAL", displayed.vertical);
+    draw_sensor(244, "HORIZONTAL", displayed.horizontal);
   }
+  if (current == tuning_page) draw_tuning(false);
+  if (current == position_page && position_changed) draw_position();
 }
 
-void set_number(lv_obj_t* label, const char* format, double value) {
-  char text[24];
-  snprintf(text, sizeof(text), format, value);
-  lv_label_set_text(label, text);
-}
+void screen_task() {
+  bool touching = false;
+  int last_page = page.load();
+  int last_auton = selected_auton.load();
+  bool locked = auton_locked();
+  draw_chrome(last_page);
+  draw_content(last_page);
+  auto last_refresh = pros::millis();
+  while (true) {
+    const auto touch = pros::screen::touch_status();
+    if (touch.touch_status == pros::E_TOUCH_RELEASED) {
+      touching = false;
+    } else if (touch.touch_status == pros::E_TOUCH_PRESSED || touch.touch_status == pros::E_TOUCH_HELD) {
+      if (!touching) on_touch(touch.x, touch.y);
+      touching = true;
+    }
 
-void update_pid() {
-  ez::PID::Constants rows[PID_ROWS];
-  get_pid_rows(rows);
-  for (int r = 0; r < PID_ROWS; r++) {
-    set_number(pui[r].kp, "%.4g", rows[r].kp);
-    set_number(pui[r].ki, "%.4g", rows[r].ki);
-    set_number(pui[r].kd, "%.4g", rows[r].kd);
-    set_number(pui[r].si, "%.4g", rows[r].start_i);
-  }
-  lv_label_set_text(ov[0], odom_left_offset().c_str());
-  lv_label_set_text(ov[1], odom_back_offset().c_str());
-  set_number(ov[2], "%.2g in", chassis.odom_look_ahead_get());
-  set_number(ov[3], "%.3g in", chassis.odom_boomerang_distance_get());
-  set_number(ov[4], "%.4g", chassis.odom_boomerang_dlead_get());
-  set_number(ov[5], "%.4g", chassis.odom_turn_bias_get());
-}
-
-// =============================================================================
-//  PAGE 4 : POSITION
-// =============================================================================
-struct { lv_obj_t *x, *y, *th, *imu, *line; } posui;
-lv_point_t needle_pts[2];
-constexpr int DIAL_CX = 350, DIAL_CY = 79, DIAL_R = 68;
-
-void build_pos(lv_obj_t* p) {
-  const char* tags[3] = {"X  (IN)", "Y  (IN)", "HEADING  (DEG)"};
-  lv_obj_t** vals[3] = {&posui.x, &posui.y, &posui.th};
-  for (int i = 0; i < 3; i++) {
-    int y = 4 + i * 52;
-    box(p, 8, y, 214, 48, C_PANEL);
-    box(p, 8, y, 5, 48, C_RED, 2);
-    label(p, tags[i], 20, y + 3, 190, F_SM, C_RED);
-    *vals[i] = label(p, "0.00", 20, y + 15, 196, F_XL, C_WHITE);
-  }
-
-  lv_obj_t* ring = box(p, DIAL_CX - DIAL_R, DIAL_CY - DIAL_R, DIAL_R * 2, DIAL_R * 2, C_PANEL, LV_RADIUS_CIRCLE);
-  lv_obj_set_style_border_width(ring, 3, 0);
-  lv_obj_set_style_border_color(ring, col(C_RED_DK), 0);
-  label(p, "FWD", DIAL_CX - 20, DIAL_CY - DIAL_R + 6, 40, F_SM, C_GRAY, LV_TEXT_ALIGN_CENTER);
-
-  posui.line = lv_line_create(p);
-  lv_obj_set_pos(posui.line, 0, 0);
-  lv_obj_set_style_line_width(posui.line, 5, 0);
-  lv_obj_set_style_line_color(posui.line, col(C_RED), 0);
-  lv_obj_set_style_line_rounded(posui.line, true, 0);
-  needle_pts[0] = {(lv_coord_t)DIAL_CX, (lv_coord_t)(DIAL_CY + 12)};
-  needle_pts[1] = {(lv_coord_t)DIAL_CX, (lv_coord_t)(DIAL_CY - 50)};
-  lv_line_set_points(posui.line, needle_pts, 2);
-
-  box(p, DIAL_CX - 6, DIAL_CY - 6, 12, 12, C_WHITE, LV_RADIUS_CIRCLE);
-  posui.imu = label(p, "IMU --", DIAL_CX - 40, DIAL_CY + 30, 80, F_SM, C_GRAY, LV_TEXT_ALIGN_CENTER);
-}
-
-float wrap360(float d) {
-  d = fmodf(d, 360.0f);
-  return d < 0 ? d + 360.0f : d;
-}
-
-void update_pos() {
-  const auto pose = chassis.odom_pose_get();
-  const float imu = chassis.drive_imu_get();
-  const bool has_pose = chassis.odom_enabled() && std::isfinite(pose.x) &&
-                        std::isfinite(pose.y) && std::isfinite(pose.theta);
-  const bool has_imu = chassis.drive_imu_calibrated() && std::isfinite(imu);
-  if (has_pose) {
-    set_number(posui.x, "%.2f", pose.x);
-    set_number(posui.y, "%.2f", pose.y);
-  } else {
-    lv_label_set_text(posui.x, "--");
-    lv_label_set_text(posui.y, "--");
-  }
-  if (has_imu) set_number(posui.imu, "IMU %.1f", wrap360(imu));
-  else lv_label_set_text(posui.imu, "IMU --");
-
-  if (!has_pose && !has_imu) {
-    lv_label_set_text(posui.th, "--");
-    lv_obj_add_flag(posui.line, LV_OBJ_FLAG_HIDDEN);
-    return;
-  }
-
-  const float th = wrap360(has_pose ? pose.theta : imu);
-  set_number(posui.th, "%.1f", th);
-  lv_obj_clear_flag(posui.line, LV_OBJ_FLAG_HIDDEN);
-
-  float r = th * PI_F / 180.0f;
-  float s = sinf(r), c = cosf(r);
-  needle_pts[0] = {(lv_coord_t)(DIAL_CX - s * 12), (lv_coord_t)(DIAL_CY + c * 12)};
-  needle_pts[1] = {(lv_coord_t)(DIAL_CX + s * 50), (lv_coord_t)(DIAL_CY - c * 50)};
-  lv_line_set_points(posui.line, needle_pts, 2);
-}
-
-// =============================================================================
-//  Header + nav + refresh timer
-// =============================================================================
-void build_header(lv_obj_t* scr) {
-  box(scr, 0, 0, 480, HEADER_H, C_HEADER, 0);
-  box(scr, 0, HEADER_H, 480, 3, C_RED_DK, 0);
-  box(scr, 0, 0, 104, HEADER_H, C_RED, 0);
-  label(scr, TEAM_NUMBER, 0, 5, 104, F_MD, C_WHITE, LV_TEXT_ALIGN_CENTER);
-  label(scr, TEAM_NAME, 116, 4, 200, F_LG, C_WHITE);
-  hdr_bat_lbl = label(scr, "--%", 340, 5, 72, F_MD, C_WHITE, LV_TEXT_ALIGN_RIGHT);
-  hdr_bat_bar = bar(scr, 420, 10, 52, 10, C_GREEN);
-}
-
-void build_nav(lv_obj_t* scr) {
-  button(scr, LV_SYMBOL_LEFT " PREV", 8, NAV_Y + 2, 120, 38, on_page_btn, -1);
-  button(scr, "NEXT " LV_SYMBOL_RIGHT, 352, NAV_Y + 2, 120, 38, on_page_btn, +1);
-  nav_title = label(scr, PAGE_TITLES[0], 140, NAV_Y + 3, 200, F_MD, C_WHITE, LV_TEXT_ALIGN_CENTER);
-  int startX = 240 - (PAGE_COUNT * 8 + (PAGE_COUNT - 1) * 8) / 2;
-  for (int i = 0; i < PAGE_COUNT; i++)
-    dots[i] = box(scr, startX + i * 16, NAV_Y + 28, 8, 8, C_PANEL2, LV_RADIUS_CIRCLE);
-}
-
-void update_header() {
-  double cap = pros::battery::get_capacity();
-  uint32_t bc = cap < BAT_CRIT_PCT ? C_RED : (cap < BAT_WARN_PCT ? C_AMBER : C_GREEN);
-  lv_label_set_text_fmt(hdr_bat_lbl, "%d%%", (int)cap);
-  bar_set(hdr_bat_bar, (int)cap, bc);
-}
-
-void tick(lv_timer_t*) {
-  update_header();
-  switch (current_page) {
-    case PAGE_AUTON:   update_auton();   break;
-    case PAGE_DIAG:    update_diag();    break;
-    case PAGE_SENSORS: update_sensors(); break;
-    case PAGE_PID:     update_pid();     break;
-    case PAGE_POS:     update_pos();     break;
+    const int current_page = page.load();
+    const int current_auton = selected_auton.load();
+    const bool current_lock = auton_locked();
+    if (current_page != last_page) {
+      refresh_telemetry(current_page, false);
+      draw_chrome(current_page);
+      draw_content(current_page);
+      last_page = current_page;
+    } else if (current_page == auton_page && (current_lock != locked || current_auton != last_auton)) {
+      draw_auton();
+    }
+    const auto now = pros::millis();
+    if (now - last_refresh >= telemetry_refresh_ms) {
+      refresh_telemetry(current_page);
+      last_refresh = now;
+    }
+    last_auton = current_auton;
+    locked = current_lock;
+    pros::delay(20);
   }
 }
 
 }  // namespace
 
-// =============================================================================
-//  Public API
-// =============================================================================
 void set_page(int index) {
-  if (index < 0 || index >= PAGE_COUNT) return;
-  current_page = index;
-  for (int i = 0; i < PAGE_COUNT; i++) {
-    if (i == index) lv_obj_clear_flag(pages[i], LV_OBJ_FLAG_HIDDEN);
-    else lv_obj_add_flag(pages[i], LV_OBJ_FLAG_HIDDEN);
-    lv_obj_set_style_bg_color(dots[i], col(i == index ? C_RED : C_PANEL2), 0);
-  }
-  lv_label_set_text(nav_title, PAGE_TITLES[index]);
-  aui.last_idx = -2;  // force auton page redraw when returning to it
-  tick(nullptr);
+  if (index >= 0 && index < page_count) page.store(index);
 }
 
-void next_page() { set_page((current_page + 1) % PAGE_COUNT); }
-void prev_page() { set_page((current_page + PAGE_COUNT - 1) % PAGE_COUNT); }
+void next_page() { set_page((page.load() + 1) % page_count); }
+void prev_page() { set_page((page.load() + page_count - 1) % page_count); }
 
 void run_selected_auton() {
   const int index = selected_auton.load();
-  if (index < 0 || index >= auton_count()) return;
-  ez::as::auton_selector.Autons[index].auton_call();
+  if (index >= 0 && index < auton_count()) ez::as::auton_selector.Autons[index].auton_call();
 }
 
 void init() {
   if (auton_count() > 0) {
-    // Restore the saved selection without starting the legacy LCD UI.
     ez::as::auton_selector_initialize();
     auto& index = ez::as::auton_selector.auton_page_current;
     if (index < 0 || index >= auton_count()) index = 0;
     selected_auton.store(index);
   }
-  read_motor_config();
-  lv_obj_t* scr = lv_scr_act();
-  lv_obj_set_style_bg_color(scr, col(C_BG), 0);
-  lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
-  lv_obj_clear_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
-
-  build_header(scr);
-  for (int i = 0; i < PAGE_COUNT; i++) pages[i] = make_page(scr);
-  build_auton(pages[PAGE_AUTON]);
-  build_diag(pages[PAGE_DIAG]);
-  build_sensors(pages[PAGE_SENSORS]);
-  build_pid(pages[PAGE_PID]);
-  build_pos(pages[PAGE_POS]);
-  build_nav(scr);
-
-  lv_timer_create(tick, 100, nullptr);  // runs inside LVGL's own task: thread-safe
-  set_page(0);
+  for (const auto& motor : chassis.left_motors) add_motor("LEFT", motor.get_port());
+  for (const auto& motor : chassis.right_motors) add_motor("RIGHT", motor.get_port());
+  for (const auto port : dr4b.get_port_all()) add_motor("4BAR", port);
+  add_motor("CLAW ROT", ClawRotation.get_port());
+  // Both tasks yield so initialize() can return to normal PROS competition control.
+  static pros::Task screen(screen_task, "Whiplash screen");
+  static pros::Task telemetry(telemetry_task, "Whiplash telemetry");
 }
 
 }  // namespace brain_ui
