@@ -535,7 +535,7 @@ void CAIMANBetaTest() {
 
 void CAIMANBetaMatches() {
   bool boundarytrigger = false;
-  const double linesum = 60.0;
+  const double linesum = 60.375;
   const double marginval = 12.0;
   const double stopsum = linesum - std::sqrt(2.0) * marginval;
 
