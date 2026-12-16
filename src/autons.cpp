@@ -533,6 +533,97 @@ void CAIMANBetaTest() {
 }
 
 
+struct KeyPoint {
+    double x;
+    double y;
+    double baseRisk;
+    double strategicValue;
+};
+
+
+const KeyPoint keyPoints[] = {
+    {12.0,  0.0, 15, 50},
+    {0.0,  12.0, 10, 70},
+    {12.0, 12.0, 20, 90}
+};
+
+const int keyPointCount = sizeof(keyPoints) / sizeof(keyPoints[0]);
+
+//Globals
+uint32_t matchStartTime = 0;
+
+int caimanBestPoint = -1;
+double caimanBestScore = -1000;
+double caimanRiskTolerance = 15;
+
+
+void CAIMANRiskFunction() {
+    double robotx = chassis.odom_x_get();
+    double roboty = chassis.odom_y_get();
+
+    double elapsedTime =
+        (pros::millis() - matchStartTime) / 1000.0;
+
+  //Risk evaluation
+    double progress = elapsedTime / 20.0;
+
+    if (progress > 1.0) progress = 1.0;
+    if (progress < 0.0) progress = 0.0;
+
+    caimanRiskTolerance = 15 + (progress * 35);
+
+    caimanBestPoint = -1;
+    caimanBestScore = -1000;
+
+  //Key point evaluation
+    for (int i = 0; i < keyPointCount; i++) {
+
+        double distance = sqrt(
+            pow(keyPoints[i].x - robotx, 2) +
+            pow(keyPoints[i].y - roboty, 2)
+        );
+
+  //Dynamic risk evaluation
+        double distanceRisk = distance * 2;
+
+        double overallRisk =
+            keyPoints[i].baseRisk + distanceRisk;
+
+  //Check if in tolerance
+        if (overallRisk > caimanRiskTolerance) {
+            continue;
+        }
+
+
+  //Key point eligibility
+        double score =
+            keyPoints[i].strategicValue - overallRisk;
+
+
+  //Selects key point
+        if (score > caimanBestScore) {
+            caimanBestScore = score;
+            caimanBestPoint = i;
+        }
+    }
+    
+  //Point chosen, quick values for auton
+    if (caimanBestPoint != -1) {
+        double targetX = keyPoints[caimanBestPoint].x;
+        double targetY = keyPoints[caimanBestPoint].y;
+    }
+}
+
+
+void CAIMANTask() {
+    while (true) {
+        CAIMANRiskFunction();
+        pros::delay(50);
+    }
+}
+
+
+
 void CAIMANBetaMatches() {
   bool boundarytrigger = false;
   const double linesum = 60.375;
