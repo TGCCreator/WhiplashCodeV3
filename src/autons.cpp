@@ -555,6 +555,9 @@ uint32_t matchStartTime = 0;
 int caimanBestPoint = -1;
 double caimanBestScore = -1000;
 double caimanRiskTolerance = 15;
+int previousBestPoint = -1;
+double previousRiskTolerance = 15;
+bool previousHighRisk = false;
 
 
 void CAIMANRiskFunction() {
@@ -606,12 +609,24 @@ void CAIMANRiskFunction() {
             caimanBestPoint = i;
         }
     }
-    
+
   //Point chosen, quick values for auton
     if (caimanBestPoint != -1) {
         double targetX = keyPoints[caimanBestPoint].x;
         double targetY = keyPoints[caimanBestPoint].y;
     }
+
+  //CAIMAN Haptics
+
+  //New key point chosen
+  if (caimanBestPoint != previousBestPoint) {
+
+      if (caimanBestPoint != -1) {
+          master.rumble(".");
+      }
+      previousBestPoint = caimanBestPoint;
+  }
+
 }
 
 
