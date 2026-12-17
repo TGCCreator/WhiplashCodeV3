@@ -156,13 +156,13 @@ void initialize() {
 
   // Autonomous selector
   ez::as::auton_selector.autons_add({
-      //{"LeftStrip", LeftSideStrip},
-      //{"LeftNoStrip", LeftSideWithoutStrip},
-      //{"RightStrip", RightSideStrip},
+      {"LeftStrip", LeftSideStrip},
+      {"LeftNoStrip", LeftSideWithoutStrip},
+      {"RightStrip", RightSideStrip},
       {"RightNoStrip", RightSideWithoutStrip},
-      //{"Skills", Skills},
-      //{"SoloAWP", SoloAWP},
-      //{"AWP Teammate", TeammateAWP},
+      {"Skills", Skills},
+      {"SoloAWP", SoloAWP},
+      {"AWP Teammate", TeammateAWP},
       //{"PIDTest", PIDTest},
   });
 

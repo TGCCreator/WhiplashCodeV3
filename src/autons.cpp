@@ -552,9 +552,9 @@ const int keyPointCount = sizeof(keyPoints) / sizeof(keyPoints[0]);
 //Globals
 uint32_t matchStartTime = 0;
 
-int caimanBestPoint = -1;
-double caimanBestScore = -1000;
-double caimanRiskTolerance = 15;
+int CAIMANBestPoint = -1;
+double CAIMANBestScore = -1000;
+double CAIMANRiskTolerance = 15;
 int previousBestPoint = -1;
 double previousRiskTolerance = 15;
 bool previousHighRisk = false;
@@ -573,10 +573,10 @@ void CAIMANRiskFunction() {
     if (progress > 1.0) progress = 1.0;
     if (progress < 0.0) progress = 0.0;
 
-    caimanRiskTolerance = 15 + (progress * 35);
+    CAIMANRiskTolerance = 15 + (progress * 35);
 
-    caimanBestPoint = -1;
-    caimanBestScore = -1000;
+    CAIMANBestPoint = -1;
+    CAIMANBestScore = -1000;
 
   //Key point evaluation
     for (int i = 0; i < keyPointCount; i++) {
@@ -593,7 +593,7 @@ void CAIMANRiskFunction() {
             keyPoints[i].baseRisk + distanceRisk;
 
   //Check if in tolerance
-        if (overallRisk > caimanRiskTolerance) {
+        if (overallRisk > CAIMANRiskTolerance) {
             continue;
         }
 
@@ -604,29 +604,28 @@ void CAIMANRiskFunction() {
 
 
   //Selects key point
-        if (score > caimanBestScore) {
-            caimanBestScore = score;
-            caimanBestPoint = i;
+        if (score > CAIMANBestScore) {
+            CAIMANBestScore = score;
+            CAIMANBestPoint = i;
         }
     }
 
   //Point chosen, quick values for auton
-    if (caimanBestPoint != -1) {
-        double targetX = keyPoints[caimanBestPoint].x;
-        double targetY = keyPoints[caimanBestPoint].y;
+    if (CAIMANBestPoint != -1) {
+        double targetX = keyPoints[CAIMANBestPoint].x;
+        double targetY = keyPoints[CAIMANBestPoint].y;
     }
 
   //CAIMAN Haptics
 
   //New key point chosen
-  if (caimanBestPoint != previousBestPoint) {
+  if (CAIMANBestPoint != previousBestPoint) {
 
-      if (caimanBestPoint != -1) {
+      if (CAIMANBestPoint != -1) {
           master.rumble(".");
       }
-      previousBestPoint = caimanBestPoint;
+      previousBestPoint = CAIMANBestPoint;
   }
-
 }
 
 
