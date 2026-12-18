@@ -578,7 +578,7 @@ void CAIMANRiskFunction() {
     CAIMANBestPoint = -1;
     CAIMANBestScore = -1000;
 
-  //Key point evaluation
+  //Key point distance evaluation
     for (int i = 0; i < keyPointCount; i++) {
 
         double distance = sqrt(
