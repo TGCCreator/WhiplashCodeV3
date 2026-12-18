@@ -567,7 +567,7 @@ void CAIMANRiskFunction() {
     double elapsedTime =
         (pros::millis() - matchStartTime) / 1000.0;
 
-  //Risk evaluation
+  //Time Risk evaluation
     double progress = elapsedTime / 20.0;
 
     if (progress > 1.0) progress = 1.0;
