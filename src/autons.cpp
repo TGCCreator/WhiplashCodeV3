@@ -512,26 +512,6 @@ void CAIMANAlphaTest() {
 }
 
 
-void CAIMANBetaTest() {
-  const double start_x = 24.0, start_y = 24.0;
-  const double radius = 6.0;  // inches
-
-  chassis.odom_xyt_set(24_in, 24_in, 0_deg);
-
-  for (int tick = 1; tick <= 10; tick++) {
-    pros::delay(900);
-
-    double dx = chassis.odom_x_get() - start_x;
-    double dy = chassis.odom_y_get() - start_y;
-    bool closeEnough = sqrt(dx * dx + dy * dy) <= radius; 
-
-    if (tick == 8 && closeEnough) {
-      chassis.pid_odom_set({{10_in, 10_in, 90_deg}, fwd, DRIVE_SPEED});
-      chassis.pid_wait();
-    }
-  }
-}
-
 
 struct KeyPoint {
     double x;
