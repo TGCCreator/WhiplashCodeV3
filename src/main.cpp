@@ -10,17 +10,17 @@
 // ===========================================================================
 
 ez::Drive chassis(
-    {-10, -11},  // Left
-    {9, 12},     // Right
+    {-10, -12},  // Left
+    {9, 11},     // Right
 
-    6,     // IMU
+    7,     // IMU
     2.75,  // Wheel Diameter
     450);  // Wheel RPM = cartridge * (motor gear / wheel gear)
 
 // Making the port negative will reverse the sensor
 // Port, Wheel Diameter, Distance to Center
-ez::tracking_wheel horiz_tracker(8, 2, 2.375);  // Perpendicular
-ez::tracking_wheel vert_tracker(7, 2, 3.625);   // Parallel
+ez::tracking_wheel horiz_tracker(6, 2, 2.375);  // Perpendicular
+ez::tracking_wheel vert_tracker(8, 2, 3.625);   // Parallel
 
 
 const bool dr4b_sensor_test = false;  // true = PID task never drives the motors
@@ -156,14 +156,14 @@ void initialize() {
 
   // Autonomous selector
   ez::as::auton_selector.autons_add({
-      {"LeftStrip", LeftSideStrip},
-      {"LeftNoStrip", LeftSideWithoutStrip},
-      {"RightStrip", RightSideStrip},
-      {"RightNoStrip", RightSideWithoutStrip},
-      {"Skills", Skills},
-      {"SoloAWP", AWPAuton},
-      {"AWP Teammate", TeammateAWP},
-      {"PIDTest", PIDTest},
+      //{"LeftStrip", LeftSideStrip},
+      //{"LeftNoStrip", LeftSideWithoutStrip},
+      //{"RightStrip", RightSideStrip},
+      //{"RightNoStrip", RightSideWithoutStrip},
+      //{"Skills", Skills},
+      //{"SoloAWP", AWPAuton},
+      //{"AWP Teammate", TeammateAWP},
+      //{"PIDTest", PIDTest},
       {"CAIMANBetaTesting", CAIMANBetaTesting}
   });
 
@@ -177,7 +177,7 @@ void disabled() {}
 
 void competition_initialize() {}
 
-void autonomous() {
+void autonomous() { 
   chassis.pid_targets_reset();
   chassis.drive_imu_reset();
   chassis.drive_sensor_reset();
@@ -274,7 +274,6 @@ static void Clawcode() {
 
 
 void opcontrol() {
-
   while (true) {
     ez_template_extras();
     chassis.opcontrol_arcade_standard(ez::SPLIT);  // Other options: opcontrol_tank(), SINGLE (halo), arcade_flipped()

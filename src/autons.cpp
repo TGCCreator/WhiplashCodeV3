@@ -514,15 +514,16 @@ void CAIMANAlphaTest() {
 void CAIMANBetaMatches() {
   bool boundarytrigger = false;
   const double linesum = 60.375;
-  const double marginval = 12.0;
+  const double marginval = 14.0;
   const double stopsum = linesum - std::sqrt(2.0) * marginval;
 
   double currentx = chassis.odom_x_get();
   double currenty = chassis.odom_y_get();
 
-  if (boundarytrigger || currentx + currenty >= stopsum) {
-    chassis.pid_drive_set(0,127);
-  }
+  if (std::abs(currentx) + std::abs(currenty) >= stopsum) {
+    chassis.pid_targets_reset();
+    chassis.drive_set(0, 0);
+}
 
 
 }
@@ -643,13 +644,13 @@ void CAIMANSkillsTask() {
 void CAIMANBetaTesting(){
   pros::Task caimanTask(CAIMANMatchTask);
 
-  chassis.pid_drive_set(24,127);
+  chassis.pid_drive_set(24,60);
   chassis.pid_wait();
 
-  chassis.pid_turn_set(-45,127);
+  chassis.pid_turn_set(-45,60);
   chassis.pid_wait();
 
-  chassis.pid_drive_set(40,127);
+  chassis.pid_drive_set(40,60);
   chassis.pid_wait();
 
 
