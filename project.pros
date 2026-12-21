@@ -1,7 +1,7 @@
 {
   "py/object": "pros.conductor.project.Project",
   "py/state": {
-    "project_name": "Not Strip Right",
+    "project_name": "CAIMAN Beta Matches Testing",
     "target": "v5",
     "templates": {
       "EZ-Template": {
@@ -426,7 +426,7 @@
     "upload_options": {
       "description": "Autonomous",
       "icon": "X",
-      "slot": 3,
+      "slot": 1,
       "after": "none"
     },
     "use_early_access": false

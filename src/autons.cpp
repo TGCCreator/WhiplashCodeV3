@@ -511,7 +511,21 @@ void CAIMANAlphaTest() {
   }
 }
 
+void CAIMANBetaMatches() {
+  bool boundarytrigger = false;
+  const double linesum = 60.375;
+  const double marginval = 12.0;
+  const double stopsum = linesum - std::sqrt(2.0) * marginval;
 
+  double currentx = chassis.odom_x_get();
+  double currenty = chassis.odom_y_get();
+
+  if (boundarytrigger || currentx + currenty >= stopsum) {
+    chassis.pid_drive_set(0,127);
+  }
+
+
+}
 
 struct KeyPoint {
     double x;
@@ -611,7 +625,7 @@ void CAIMANRiskFunction() {
 
 void CAIMANMatchTask() {
     while (true) {
-        CAIMANRiskFunction();
+        //CAIMANRiskFunction();
         CAIMANBetaMatches();
         pros::delay(50);
     }
@@ -625,18 +639,18 @@ void CAIMANSkillsTask() {
 }
 
 
-void CAIMANBetaMatches() {
-  bool boundarytrigger = false;
-  const double linesum = 60.375;
-  const double marginval = 12.0;
-  const double stopsum = linesum - std::sqrt(2.0) * marginval;
 
-  double currentx = chassis.odom_x_get();
-  double currenty = chassis.odom_y_get();
+void CAIMANBetaTesting(){
+  pros::Task caimanTask(CAIMANMatchTask);
 
-  if (boundarytrigger || currentx + currenty >= stopsum) {
-    chassis.pid_drive_set(0,127);
-  }
+  chassis.pid_drive_set(24,127);
+  chassis.pid_wait();
+
+  chassis.pid_turn_set(-45,127);
+  chassis.pid_wait();
+
+  chassis.pid_drive_set(40,127);
+  chassis.pid_wait();
 
 
 }

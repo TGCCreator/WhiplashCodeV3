@@ -161,17 +161,16 @@ void initialize() {
       {"RightStrip", RightSideStrip},
       {"RightNoStrip", RightSideWithoutStrip},
       {"Skills", Skills},
-      {"SoloAWP", SoloAWP},
+      {"SoloAWP", AWPAuton},
       {"AWP Teammate", TeammateAWP},
-      //{"PIDTest", PIDTest},
+      {"PIDTest", PIDTest},
+      {"CAIMANBetaTesting", CAIMANBetaTesting}
   });
 
   chassis.initialize();
   brain_ui::init();
   master.rumble(chassis.drive_imu_calibrated() ? "." : "---");
 
-  // Start background tasks only after everything above exists
-  dr4bTask = new pros::Task(dr4bPIDTask);
 }
 
 void disabled() {}
